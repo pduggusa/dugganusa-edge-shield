@@ -126,6 +126,12 @@ HONEYPOTS_ENABLED = "false"
 # The report is authenticated with your API key, so we know which key sent it. [true]
 FEED_HIT_REPORTING = "false"
 
+# Who a blocked PERSON can write to. A browser that gets an IOC or sweep 403 sees a
+# short page with a "Report a mistake" email link (scripts still get JSON). Set this
+# to your own support address so your visitors reach you; it must be a plain email
+# address, anything else falls back to DugganUSA's. [butterbot@dugganusa.com]
+# BLOCK_PAGE_CONTACT = "security@example.com"
+
 # Hosts that get DugganUSA's OWN Organization LD-JSON injected. That record
 # describes DugganUSA, so leave this empty on your site. [DugganUSA's hosts]
 SCHEMA_INJECT_HOSTS = ""

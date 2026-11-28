@@ -2,6 +2,30 @@
 
 All notable changes to DugganUSA Edge Shield are documented here.
 
+## 2.37.0 — 2026-11-28
+
+- **A blocked person now gets a readable page and a way to say "this is wrong".** Before, a browser that
+  matched the feed got raw JSON, and its `report` link pointed at the enrichment API, which has needed
+  a key since 2026-10-15, so a click returned 401. Recycled home, mobile and VPN addresses do land on
+  lists; one blocked our own operator for 12 days in November.
+- **Who gets what.** A `GET`/`HEAD` whose `Accept` asks for `text/html` gets a small static 403 page
+  for the IOC block and the sweep block. Everything else (curl, `*/*`, no `Accept`, `POST`) keeps the
+  same JSON with the same keys; only the `report` value changed, from the key-gated URL to a `mailto:`.
+  `X-Blocked-Reason: ioc-match` and `x-dugganusa-shield: sweep` are unchanged, so `scripts/verify.sh`
+  reads blocks the same way.
+- **The way out is an email link, not a form.** No new public write route at the edge. The subject and
+  body are prefilled with the visitor's IP, the Cloudflare Ray ID and the UTC time. New var
+  `BLOCK_PAGE_CONTACT` routes it to the site's own inbox; it must be a plain email address, anything
+  else falls back to butterbot@dugganusa.com. Nothing is unblocked automatically.
+- **The page cannot reflect.** It shows only the visitor's own IP (CF-Connecting-IP) and the Ray ID
+  (dropped unless it is `[A-Za-z0-9-]`), both HTML-escaped; never the path, query or any client header.
+  Headers: CSP `default-src 'none'` with inline style only, `form-action 'none'`, `frame-ancestors
+  'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control:
+  no-store`, `noindex`. No script. Canary paths are unaffected: they still answer with their decoys.
+- Tests: `test-block-page.mjs` (new, 8 cases including hostile IP/Ray ID/contact values and mailto
+  header injection); `test-sweep-detector.mjs` and `test-decoy-actions.mjs` updated for the new
+  signatures.
+
 ## 2.36.0 — 2026-11-25
 
 - **Harvested-path TRAP: the source IP of a probe on a corroborated KEV PoC path is filed the same

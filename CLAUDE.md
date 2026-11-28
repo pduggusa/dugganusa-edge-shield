@@ -238,6 +238,7 @@ warning in Workers Logs. Full comments live in `wrangler.example.toml`.
 | `WEBSHELL_HUNT_CANARIES` | unset | unset = DugganUSA zones only; `true` / `false`. Answers an inert lure page (title `403WebShell` and a `User :` line only: no form, input, script or link) to a `cache.php` reached through a directory chain with a repeated segment (a webshell hunt) and records the visit. Never traps a bare `/cache.php` |
 | `HARVESTED_OBSERVE` | unset | unset = DugganUSA zones only; `true` / `false`. Pass-through observation of public-PoC exploit paths; reports CVE, path, ASN, country and method to DugganUSA (never your hostname, the visitor's UA or network), never blocks |
 | `FEED_HIT_REPORTING` | `true` | `true` / `false` |
+| `BLOCK_PAGE_CONTACT` | `butterbot@dugganusa.com` | a plain email address; the "Report a mistake" link on the HTML block page a browser sees (2.37.0). Anything else falls back to the default |
 | `SCHEMA_INJECT_HOSTS` | DugganUSA's hosts | comma list; `""` = none |
 | `SENSOR_HOSTS` | none | comma list of hosts or `*.example.com` |
 | `ORIGIN_EDGE_HOSTS` | `analytics.dugganusa.com` | DugganUSA-only; customers leave unset (see README) |

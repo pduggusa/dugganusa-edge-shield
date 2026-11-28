@@ -119,7 +119,7 @@ test('scanner-418 stands aside on a canary path', () => {
 });
 
 test('IOC 403 stands aside on a canary path, but the feed hit is still reported', () => {
-  if (!/if \(!cfg\.observe && !canary\) return blockedResponse\(ip\);/.test(src)) {
+  if (!/if \(!cfg\.observe && !canary\) return blockedResponse\(ip[,)]/.test(src)) {
     throw new Error('LAYER 2 no longer withholds the 403 on a canary path');
   }
   // The report must sit OUTSIDE the !canary guard, or feed-efficacy loses every trapped hit.

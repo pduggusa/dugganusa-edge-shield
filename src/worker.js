@@ -740,13 +740,105 @@ function checkIOC(ip) {
   return false;
 }
 
-function blockedResponse(ip) {
+// ================================================================
+// BLOCK PAGE (2.37.0) — a person gets a readable page and a way to say "this is wrong"
+// ================================================================
+// Before 2.37.0 a blocked browser got raw JSON, and its `report` link pointed at the enrichment API,
+// which has needed a key since 2026-10-15 (an anonymous click returned 401). The edge blocks below the
+// feed's publishing floor, and recycled residential and mobile addresses do land on lists: on
+// 2026-11 this blocked our own operator for 12 days. So:
+//   - a request that asks for HTML gets a small static page; every other client keeps the JSON shape,
+//     so scripts and integrations see the same keys they always did;
+//   - the way out is a mailto link (no new public write route, nothing to abuse at the edge). The
+//     address is BLOCK_PAGE_CONTACT when it is a plain email address, else butterbot@dugganusa.com, so a
+//     site that runs the shield can route its own visitors to its own inbox;
+//   - the page echoes only the visitor's own IP (Cloudflare's CF-Connecting-IP) and the Ray ID, both
+//     escaped, never the path, query or any header the client controls, so it cannot reflect;
+//   - CSP default-src 'none' (inline style only), no-store, nosniff, no-referrer, frame-ancestors none.
+const DEFAULT_BLOCK_CONTACT = 'butterbot@dugganusa.com';
+const BLOCK_CONTACT_RE = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$/;
+function blockContact(env) {
+  const v = env && typeof env.BLOCK_PAGE_CONTACT === 'string' ? env.BLOCK_PAGE_CONTACT.trim() : '';
+  return v.length <= 254 && BLOCK_CONTACT_RE.test(v) ? v : DEFAULT_BLOCK_CONTACT;
+}
+// HTML only when the client says it wants HTML. A bare */* (curl, most libraries) keeps the JSON.
+function wantsHtml(request) {
+  if (!request || !request.headers) return false;
+  const m = request.method || 'GET';
+  if (m !== 'GET' && m !== 'HEAD') return false;
+  return /(^|,)\s*text\/html/i.test(String(request.headers.get('accept') || ''));
+}
+function escHtml(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+// The Ray ID is Cloudflare's; still constrain it, it ends up in a URL and the page.
+const safeRay = (r) => (/^[A-Za-z0-9-]{1,64}$/.test(String(r || '')) ? String(r) : '');
+function blockMailto(contact, kind, ip, rayId) {
+  const subject = kind === 'sweep' ? 'Blocked by Edge Shield (too many requests)' : 'Blocked by Edge Shield (false positive?)';
+  const body = [
+    'I was blocked and I think it is a mistake.',
+    '',
+    `IP address: ${ip || 'unknown'}`,
+    `Ray ID: ${safeRay(rayId) || 'unknown'}`,
+    `Time (UTC): ${new Date().toISOString()}`,
+    `Reason: ${kind === 'sweep' ? 'sweep' : 'ioc-match'}`,
+    '',
+    'What I was trying to do:',
+  ].join('\n');
+  return `mailto:${contact}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+const BLOCK_PAGE_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Cache-Control': 'no-store',
+  'X-Powered-By': 'DugganUSA Edge Shield',
+};
+function blockPageHtml(kind, ip, rayId, contact) {
+  const sweep = kind === 'sweep';
+  const title = sweep ? 'Slow down a little' : 'This connection was blocked';
+  const why = sweep
+    ? 'Your connection asked for many configuration-style addresses in a short time, which is what automated scanners do. If that was you, wait a few minutes and try again.'
+    : 'Your network address matched a list of addresses seen in attacks. Addresses get reused: home, mobile, VPN and office connections are often shared or recycled, so this may have nothing to do with you.';
+  const ray = safeRay(rayId);
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>${escHtml(title)}</title>
+<style>
+:root{--bg:#f7f8fa;--card:#fff;--ink:#14202e;--muted:#566275;--line:#dde2e8;--accent:#0b7f86;--on-accent:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1620;--card:#142130;--ink:#e6edf3;--muted:#9aa8b8;--line:#243447;--accent:#3cc4cc;--on-accent:#0d1620}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:560px;margin:8vh auto;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:28px}
+h1{font-size:1.35rem;margin:0 0 12px}p{margin:0 0 14px}.muted{color:var(--muted);font-size:.9rem}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:18px 0;font-size:.9rem}dt{color:var(--muted)}dd{margin:0;font-family:ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+a.btn{display:inline-block;background:var(--accent);color:var(--on-accent);text-decoration:none;padding:10px 16px;border-radius:8px;font-weight:600}
+</style></head><body><main><div class="card">
+<h1>${escHtml(title)}</h1>
+<p>${escHtml(why)}</p>
+<p>If you are a person and this looks wrong, tell us and we will check it. Your request will not be unblocked automatically.</p>
+<p><a class="btn" href="${escHtml(blockMailto(contact, kind, ip, rayId))}">Report a mistake</a></p>
+<dl><dt>Your IP</dt><dd>${escHtml(ip || 'unknown')}</dd>${ray ? `<dt>Ray ID</dt><dd>${escHtml(ray)}</dd>` : ''}</dl>
+<p class="muted">Or email ${escHtml(contact)} with the details above. Protected by DugganUSA Edge Shield.</p>
+</div></main></body></html>`;
+}
+
+function blockedResponse(ip, request, env, rayId) {
+  const contact = blockContact(env);
+  if (wantsHtml(request)) {
+    return new Response(request.method === 'HEAD' ? null : blockPageHtml('ioc', ip, rayId, contact), {
+      status: 403, headers: { ...BLOCK_PAGE_HEADERS, 'X-Blocked-Reason': 'ioc-match' },
+    });
+  }
   return new Response(JSON.stringify({
     blocked: true,
     reason: "IP matched DugganUSA threat intelligence feed",
     ip: ip,
     feed: `${DUGGANUSA_API}/stix-feed`,
-    report: `${DUGGANUSA_API}/threat-intel/enrichment?ip=${ip}`,
+    // Was the enrichment API, which needs a key (401 for the person reading this). A mailto works.
+    report: blockMailto(contact, 'ioc', ip, rayId),
     protected_by: "DugganUSA Edge Shield"
   }, null, 2), {
     status: 403,
@@ -2661,7 +2753,12 @@ function sweepSignal(ip, path, cfg, now = Date.now()) {
   if (first) b.flaggedAt = now;
   return { distinct, secret, share, first, sample: [...b.paths.keys()].slice(-8), windowS: cfg.sweepWindowS };
 }
-function sweepResponse(ip) {
+function sweepResponse(ip, request, env, rayId) {
+  if (wantsHtml(request)) {
+    return new Response(request.method === 'HEAD' ? null : blockPageHtml('sweep', ip, rayId, blockContact(env)), {
+      status: 403, headers: { ...BLOCK_PAGE_HEADERS, 'x-dugganusa-shield': 'sweep' },
+    });
+  }
   return new Response(JSON.stringify({
     error: 'sweep_detected',
     message: 'Too many distinct configuration-style paths requested in a short window. If you are a person, slow down.',
@@ -2910,7 +3007,7 @@ async function handleFetch(request, env, ctx, obs) {
       if (apiKey && cfg.feedHitReporting) {
         reportFeedHit(env, ip, hostname, rayId, (cfg.observe || canary) ? 'observed' : 'blocked', ctx);
       }
-      if (!cfg.observe && !canary) return blockedResponse(ip);
+      if (!cfg.observe && !canary) return blockedResponse(ip, request, env, rayId);
       observed.push('ioc');
       logObserved('ioc-403', ip, hostname, reqUrl.pathname, rayId);
     }
@@ -2920,7 +3017,7 @@ async function handleFetch(request, env, ctx, obs) {
     // ============================================================
     // Stands aside for a canary path exactly like LAYER 1 and LAYER 2 do (2.21.0): a trapped
     // path is answered by the decoy, and the secret-file probe handler keeps its precedence.
-    if (sweep && cfg.sweepMode === 'block' && !cfg.observe && !canary) return sweepResponse(ip);
+    if (sweep && cfg.sweepMode === 'block' && !cfg.observe && !canary) return sweepResponse(ip, request, env, rayId);
 
     // ============================================================
     // LAYER 3: Honeypot canaries — trap recon, harvest fingerprints

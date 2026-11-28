@@ -18,8 +18,10 @@ const slice = (from, to) => {
 };
 const det = slice('const SWEEP_MAX_TRACKED_PATHS', 'async function handleFetch');
 const cfgSrc = slice('const DEFAULT_CONFIG', 'function getConfig');
+// sweepResponse renders the 2.37.0 block page for a browser, so it needs those helpers too.
+const pageSrc = slice('// BLOCK PAGE (2.37.0)', 'function blockedResponse');
 const mod = await import('data:text/javascript,' + encodeURIComponent(
-  cfgSrc + '\n' + det + '\nexport { sweepSignal, sweepResponse, isSecretShapedPath, sweepBuckets, loadConfig, DEFAULT_CONFIG };'));
+  cfgSrc + '\n' + pageSrc + '\n' + det + '\nexport { sweepSignal, sweepResponse, isSecretShapedPath, sweepBuckets, loadConfig, DEFAULT_CONFIG };'));
 const { sweepSignal, sweepResponse, isSecretShapedPath, sweepBuckets, loadConfig, DEFAULT_CONFIG } = mod;
 
 let pass = 0, fail = 0;

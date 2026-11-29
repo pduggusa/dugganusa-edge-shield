@@ -2,7 +2,8 @@
 
 Static versions of the Edge Shield block page for Cloudflare's own blocks (WAF, IP access rules, rate limiting), which never reach the Worker.
 
-- `cf-block.html`: WAF block and IP/Country block
+- `cf-waf.html`: WAF block (the request matched a rule)
+- `cf-block.html`: IP/Country block (the address is listed)
 - `cf-ratelimit.html`: rate limiting block
 
 Cloudflare fills `::CLIENT_IP::` and `::RAY_ID::` per request, including inside the mailto link. Error Pages need a Pro plan or higher.

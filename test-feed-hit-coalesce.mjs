@@ -13,6 +13,8 @@ const src = readFileSync(new URL('./src/worker.js', import.meta.url), 'utf8');
 const a = src.indexOf('const FEED_HIT_WINDOW_MS'), b = src.indexOf('// PER-IP RATE LIMIT', a);
 if (a < 0 || b < 0) throw new Error('could not locate the feed-hit block in worker.js');
 const block = src.slice(a, b).replace(/\/\/ =+\s*$/, '');
+// 2.39.0: outbound API calls carry the edge proof through ownApiHeaders (shipped code, extracted too).
+const edgeBlock = src.slice(src.indexOf('const ORIGIN_EDGE_HEADER'), src.indexOf('// END ORIGIN EDGE SECRET'));
 
 let pass = 0, fail = 0;
 const check = (name, got, want) => {
@@ -31,7 +33,7 @@ globalThis.fetch = async (url, init) => { calls.push({ url, body: JSON.parse(ini
 
 const mod = await import('data:text/javascript,' + encodeURIComponent(
   `const DUGGANUSA_API = 'https://analytics.dugganusa.com/api/v1'; const SHIELD_UA = 'DugganUSA-Edge-Shield/test';
-   const firstPartyZone = (h) => (h === 'aipmsec.com' || h === 'dugganusa.com' ? h : null);\n` +
+   const firstPartyZone = (h) => (h === 'aipmsec.com' || h === 'dugganusa.com' ? h : null);\n` + edgeBlock + '\n' +
   block.replace('const FEED_HIT_WINDOW_MS = 1500', 'const FEED_HIT_WINDOW_MS = 25') + '\nexport { reportFeedHit, FEED_HIT_BUFFERS };'));
 const { reportFeedHit, FEED_HIT_BUFFERS } = mod;
 

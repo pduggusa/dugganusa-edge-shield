@@ -4,8 +4,8 @@
  * Loads the WHOLE worker and drives its fetch handler with a mocked fetch() that
  * records the headers of every request leaving the worker. The cases that matter:
  *   - the secret is attached ONLY to forwards to our own origin (ORIGIN_EDGE_HOSTS),
- *   - never to a third-party origin (www/apex = Wix), never to the DugganUSA API calls
- *     the worker makes itself (feed pulls, honeypot/feed-hit reports),
+ *   - never to a third-party origin (www/apex = Wix)
+ *     (2.39.0: the worker's own DugganUSA API calls DO carry it, same host rule; see test-own-api-edge.mjs),
  *   - never at all when ORIGIN_EDGE_SECRET is unset (and a warning is logged once),
  *   - a client-supplied x-dugganusa-edge is stripped on every forward.
  *
@@ -63,7 +63,9 @@ const env = { ORIGIN_EDGE_SECRET: SECRET, DUGGANUSA_API_KEY: 'k', HONEYPOTS_ENAB
 // 1. Our origin gets the secret.
 let r = await run(env, { host: 'analytics.dugganusa.com' });
 check('analytics origin fetch carries the secret', r.out.map(s => s.edge), [SECRET]);
-check('worker-originated API calls never carry it', r.api.every(s => s.edge === null), true);
+// 2.39.0 REVERSED: the worker's own API calls now carry the proof too (the origin counted them as
+// unproven edge traffic and could not enforce). Still only to a listed host, still never when unset.
+check('worker-originated API calls carry it (2.39.0)', r.api.length > 0 && r.api.every(s => s.edge === SECRET), true);
 
 // 2. A forged client header is replaced, not forwarded.
 r = await run(env, { host: 'analytics.dugganusa.com', headers: { 'x-dugganusa-edge': 'forged' } });
@@ -102,7 +104,7 @@ check('empty ORIGIN_EDGE_HOSTS = default list', r.out.map(s => s.edge), [SECRET]
 // 7. Canary paths answer at the edge: no origin fetch, so no secret anywhere.
 r = await run({ ...env, HONEYPOTS_ENABLED: 'true' }, { host: 'analytics.dugganusa.com', path: '/.env' });
 check('canary hit never reaches origin', r.out.length, 0);
-check('canary report to the API does not carry the secret', r.api.length > 0 && r.api.every(s => s.edge === null), true);
+check('canary report to the API carries the secret (2.39.0)', r.api.length > 0 && r.api.every(s => s.edge === SECRET), true);
 
 console.log = realLog;
 realLog(`\n${pass} passed, ${fail} failed`);

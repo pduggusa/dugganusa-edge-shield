@@ -62,6 +62,7 @@ t('dedupe: one report per net+path per 10 minutes', () => {
 const mkRefresh = (fetchImpl, cacheStore = new Map()) => new Function('fetch', 'caches', [
   "const DUGGANUSA_API = 'https://api.test/api/v1'; const SHIELD_UA = 'test';",
   "const APPLIANCE_OWN_ZONES = ['dugganusa.com'];",
+  slice('const ORIGIN_EDGE_HEADER', '// END ORIGIN EDGE SECRET'), // 2.39.0: ownApiHeaders
   slice('function safeDecode(', 'function getCanary('),
   "const HARVESTED_PATHS_GENERATED_AT = 'bundled-1'; const HARVESTED_PATHS = new Map([['/bundled/one.php','CVE-2026-1']]);",
   slice('function harvestedObserveEnabled(', 'async function postHarvestedObservation('),

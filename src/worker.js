@@ -209,6 +209,20 @@ function withOriginEdge(request, env, hostname) {
   const headers = new Headers(request.headers);
   return applyOriginEdge(headers, env, hostname) ? new Request(request, { headers }) : request;
 }
+
+// The Worker's OWN calls to the DugganUSA API (2.39.0): the feed pull, the honeypot and trap ingest,
+// feed-hit reports and harvested-path observations. They carried the API key but not the edge proof,
+// so the origin counted them as "cf-connecting-ip present, no edge secret" (about 30% of its requests)
+// and could not turn enforcement on. Same rule as a forwarded request: the secret goes only to a host
+// listed in ORIGIN_EDGE_HOSTS, so a customer deployment (host not listed, secret unset) sends nothing.
+// Returns a NEW plain object; `base` is not modified.
+function ownApiHeaders(env, base) {
+  const out = { ...base };
+  const h = new Headers();
+  applyOriginEdge(h, env, new URL(DUGGANUSA_API).hostname);
+  if (h.has(ORIGIN_EDGE_HEADER)) out[ORIGIN_EDGE_HEADER] = h.get(ORIGIN_EDGE_HEADER);
+  return out;
+}
 // END ORIGIN EDGE SECRET
 
 // ============================================================
@@ -520,6 +534,7 @@ let iocCache = {
   domains: new Set(),
   lastRefresh: 0,
   lastFailure: 0,
+  ipsLoadedAt: 0, // 2.39.0: when ips.csv last parsed OK; 0 = this isolate has never held an IP list (cold)
   count: 0
 };
 
@@ -556,18 +571,48 @@ async function cachedFeedFetch(url, name, headers, qs) {
 
 // One refresh at a time per isolate: concurrent requests each kicked off their own.
 let refreshInFlight = null;
-function refreshIOCs(apiKey, cfg = DEFAULT_CONFIG) {
-  if (!refreshInFlight) refreshInFlight = doRefreshIOCs(apiKey, cfg).finally(() => { refreshInFlight = null; });
+function refreshIOCs(apiKey, cfg = DEFAULT_CONFIG, env = {}) {
+  if (!refreshInFlight) refreshInFlight = doRefreshIOCs(apiKey, cfg, env).finally(() => { refreshInFlight = null; });
   return refreshInFlight;
 }
 
-async function doRefreshIOCs(apiKey, cfg) {
+// COLD ISOLATES (2.39.0). The refresh runs in waitUntil, so a fresh isolate used to check its first
+// requests against an EMPTY list: a listed IP that landed on a new isolate walked straight through.
+// Now a request that would be IOC-checked while this isolate has never held an IP list waits for
+// the ONE in-flight refresh (refreshIOCs shares a single promise, so concurrent cold requests never
+// fan out into separate pulls). The pull is normally the data-center Cache API copy (cachedFeedFetch),
+// so the wait is a cache read plus a parse.
+// FAIL OPEN: the wait is bounded by ONE deadline per isolate (COLD_WAIT_MS from the first cold
+// request), not per request, so a hung feed costs at most that much latency once and then every
+// request goes through as before on the empty list. A failed pull ends the wait at once.
+const COLD_WAIT_MS = 1500;
+let coldWaitDeadline = 0;
+let coldWaitLogged = false;
+async function awaitColdIOCs(pending, now = Date.now()) {
+  if (iocCache.ipsLoadedAt) return 'warm';
+  if (!coldWaitDeadline) coldWaitDeadline = now + COLD_WAIT_MS;
+  const left = coldWaitDeadline - now;
+  if (left <= 0) return 'gave-up';
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve('timeout'), left); });
+  try {
+    const r = await Promise.race([Promise.resolve(pending).then(() => 'done', () => 'done'), timeout]);
+    if (r === 'done') return iocCache.ipsLoadedAt ? 'loaded' : 'failed';
+    if (!coldWaitLogged) {
+      coldWaitLogged = true;
+      console.log(JSON.stringify({ shield: 'cold-start', outcome: 'timeout', waited_ms: left, note: 'IOC list not ready; failing open' }));
+    }
+    return 'timeout';
+  } finally { clearTimeout(timer); }
+}
+
+async function doRefreshIOCs(apiKey, cfg, env = {}) {
   const now = Date.now();
   const wait = iocCache.lastFailure > iocCache.lastRefresh ? IOC_RETRY_INTERVAL : cfg.iocRefreshMinutes * 60;
   if (now - Math.max(iocCache.lastRefresh, iocCache.lastFailure) < wait * 1000) return;
 
   try {
-    const headers = { 'Authorization': `Bearer ${apiKey}`, 'User-Agent': SHIELD_UA };
+    const headers = ownApiHeaders(env, { 'Authorization': `Bearer ${apiKey}`, 'User-Agent': SHIELD_UA });
     const qs = `days=${cfg.iocFeedDays}&min_confidence=${cfg.iocMinConfidence}`;
     const [ipsRes, domainsRes] = await Promise.all([
       cachedFeedFetch(`${DUGGANUSA_API}/stix-feed/ips.csv?${qs}`, 'ips', headers, qs),
@@ -605,6 +650,7 @@ async function doRefreshIOCs(apiKey, cfg) {
         }
       }
       iocCache.ips = ips; iocCache.ips6 = ips6; iocCache.ips4 = ips4; iocCache.cidrs4 = cidrs4; iocCache.cidrs6 = cidrs6;
+      iocCache.ipsLoadedAt = Date.now();
     }
 
     if (domainsRes.ok) {
@@ -2230,7 +2276,7 @@ function refreshHarvested(env, now = Date.now()) {
       try { cache = caches.default; const hit = await cache.match(key); if (hit) body = await hit.text(); } catch { cache = null; }
       if (body === null) {
         const r = await fetch(`${DUGGANUSA_API}/feed/observation/paths`, {
-          headers: { Authorization: `Bearer ${env.DUGGANUSA_API_KEY}`, 'User-Agent': SHIELD_UA } });
+          headers: ownApiHeaders(env, { Authorization: `Bearer ${env.DUGGANUSA_API_KEY}`, 'User-Agent': SHIELD_UA }) });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         body = await r.text();
         if (cache && parseHarvestedList(body)) {
@@ -2450,7 +2496,7 @@ async function postHarvestedObservation(env, obs) {
   try {
     const r = await fetch(`${DUGGANUSA_API}/feed/observation`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.DUGGANUSA_API_KEY}`, 'User-Agent': SHIELD_UA },
+      headers: ownApiHeaders(env, { 'Content-Type': 'application/json', Authorization: `Bearer ${env.DUGGANUSA_API_KEY}`, 'User-Agent': SHIELD_UA }),
       body: JSON.stringify(obs),
     });
     if (!r.ok) console.log(JSON.stringify({ shield: 'harvested-observe', post: r.status }));
@@ -2496,7 +2542,7 @@ async function indexHarvestedTrapHit(env, request, cf, trap, status) {
   try {
     const r = await fetch(`${DUGGANUSA_API}/threat-intel/honeypot`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${env.DUGGANUSA_API_KEY}`, 'Content-Type': 'application/json', 'User-Agent': SHIELD_UA },
+      headers: ownApiHeaders(env, { Authorization: `Bearer ${env.DUGGANUSA_API_KEY}`, 'Content-Type': 'application/json', 'User-Agent': SHIELD_UA }),
       body: JSON.stringify(buildHarvestedTrapDoc(request, cf, trap, status)),
     });
     console.log(JSON.stringify({ shield: 'harvested-trap', cve: trap.cve, path: trap.path, post: r.status }));
@@ -2532,9 +2578,14 @@ function honeypotResponse(request, cf, canary) {
   });
 }
 
+// Returns the origin's verdict (2.39.0), which the canary fast block is gated on:
+//   'indexed'   the origin took the record (200, or 202 accepted-not-confirmed);
+//   'shed'      503 shed: the origin passed the protected-IP guard but was saturated;
+//   'protected' the origin's protected-IP guard skipped it (operator/founder address, any family);
+//   'failed'    anything else, or no answer. 'no-key' when there is no API key.
 async function indexHoneypotHit(env, request, cf, canary, tell = {}) {
   const apiKey = env.DUGGANUSA_API_KEY;
-  if (!apiKey) return;
+  if (!apiKey) return 'no-key';
 
   const ip = request.headers.get('cf-connecting-ip') || '';
   const now = new Date().toISOString();
@@ -2612,22 +2663,198 @@ async function indexHoneypotHit(env, request, cf, canary, tell = {}) {
   try {
     const resp = await fetch(`${DUGGANUSA_API}/threat-intel/honeypot`, {
       method: 'POST',
-      headers: {
+      headers: ownApiHeaders(env, {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
         'User-Agent': SHIELD_UA
-      },
+      }),
       body: JSON.stringify(ioc)
     });
+    const text = await resp.text().catch(() => '');
+    let body = null;
+    try { body = JSON.parse(text); } catch { /* not JSON */ }
     if (!resp.ok) {
-      console.log(`Honeypot index failed: ${resp.status} ${await resp.text().catch(() => '')}`);
-    } else {
-      console.log(`Honeypot indexed: ${ip} → ${canary.type}`);
+      console.log(`Honeypot index failed: ${resp.status} ${text.slice(0, 200)}`);
+      return resp.status === 503 && body && body.shed === true ? 'shed' : 'failed';
     }
+    if (body && body.skipped === 'protected') {
+      console.log(`Honeypot hit from a protected address → ${canary.type}: not indexed, not blocked`);
+      return 'protected';
+    }
+    console.log(`Honeypot indexed: ${ip} → ${canary.type}`);
+    return 'indexed';
   } catch (e) {
     console.log(`Honeypot index error: ${e.message}`);
+    return 'failed';
   }
 }
+
+// ================================================================
+// CANARY FAST BLOCK (2.39.0) — a canary hit blocks the source now, not after the next feed pull
+// ================================================================
+// Before: a canary hit only POSTed a conf-95 record to the origin, and the address was blocked
+// once it reached ips.csv AND the next refresh (IOC_REFRESH_MINUTES) pulled it: minutes during which
+// the same scanner kept walking the site. Now, once the ORIGIN has answered that it took the record
+// (so its protected-IP guard ran and did not skip it), the address is blocked:
+//   1. in this isolate, at once (an in-memory map);
+//   2. in this data center, via the Cache API (no binding needed), for every other isolate;
+//   3. everywhere, via KV, ONLY when a KV namespace is bound as CANARY_BLOCKS (optional; absent = skipped).
+// Each entry expires after CANARY_BLOCK_TTL_S; by then the feed carries the address on its own.
+//
+// NEVER BLOCKED by this path, on the write side AND re-checked on the read side:
+//   - an address in PROTECTED_IPS (secret or var: comma/space list of IPs and CIDRs, v4 and v6; a bare
+//     IPv6 address covers its /64, because privacy addresses rotate inside it). The repo is public,
+//     so operator addresses live in that secret, never in this file. Read-side re-check means putting
+//     an address there lifts an existing fast block immediately;
+//   - Cloudflare's shared Workers egress 2a06:98c0::/29 (blocking it cuts off every Worker);
+//   - any address the origin's protected-IP guard skipped (its verdict is 'protected': no block);
+//   - verified crawlers (our forward-confirmed list) and ANY Cloudflare-verified bot;
+//   - a hit that looks induced (link previewers, mail scanners, page-initiated loads: trapLooksInduced);
+//   - the php2shell boundary canary (header-only; never indexed, so never blocked).
+// An origin that does not answer means no fast block: the slower feed path is unchanged.
+// Read path cost: one Map lookup; on a miss, one Cache API match (and one KV get when bound), and the
+// "not blocked" answer is remembered per isolate for CANARY_NEG_MS, so a busy client costs one shared
+// lookup per window. A data-center peer therefore sees a new block within CANARY_NEG_MS at worst.
+// Off switch: CANARY_FAST_BLOCK = "false" (both the write and the read side).
+const CANARY_BLOCK_TTL_S = 24 * 3600;
+const CANARY_NEG_MS = 30 * 1000;
+const CANARY_BLOCK_MAX = 10000;
+const CANARY_NEG_MAX = 20000;
+const CANARY_ALWAYS_PROTECTED = ['2a06:98c0::/29']; // Cloudflare Workers shared egress
+const canaryBlocks = new Map();   // canonical ip -> expires (ms)
+const canaryNegative = new Map(); // canonical ip -> checked (ms)
+
+function canaryFastBlockOn(env) {
+  return String((env && env.CANARY_FAST_BLOCK) ?? 'true').trim().toLowerCase() !== 'false';
+}
+
+function v4Str(n) { return `${n >>> 24}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`; }
+
+// One spelling per address, so "2001:DB8::1" and "2001:db8:0::1" share an entry, and ::ffff:a.b.c.d is a.b.c.d.
+function canonicalIp(ip) {
+  const s = String(ip || '').trim();
+  if (s.includes(':')) {
+    const v = ipv6ToBigInt(s); if (v === null) return null;
+    const m = mappedV4(v);
+    return m !== null ? v4Str(m) : 'v6-' + v.toString(16);
+  }
+  const v = ipv4ToInt(s);
+  return v === null ? null : v4Str(v);
+}
+
+const protectedNetCache = new WeakMap();
+function protectedNets(env) {
+  const key = env && typeof env === 'object' ? env : null;
+  if (key && protectedNetCache.has(key)) return protectedNetCache.get(key);
+  const raw = key && typeof env.PROTECTED_IPS === 'string' ? env.PROTECTED_IPS : '';
+  const nets = [];
+  for (const tok of [...CANARY_ALWAYS_PROTECTED, ...raw.split(/[\s,;]+/)]) {
+    const t = tok.trim(); if (!t) continue;
+    const c = parseCidr(t.includes('/') ? t : (t.includes(':') ? `${t}/64` : `${t}/32`));
+    if (c) nets.push(c);
+    else console.log(JSON.stringify({ shield: 'config', warning: 'PROTECTED_IPS: ignoring an unparseable entry' }));
+  }
+  if (key) protectedNetCache.set(key, nets);
+  return nets;
+}
+
+function isProtectedIp(ip, env) {
+  const s = String(ip || '').trim();
+  const nets = protectedNets(env);
+  if (s.includes(':')) {
+    const v = ipv6ToBigInt(s); if (v === null) return false;
+    const m4 = mappedV4(v);
+    for (const c of nets) {
+      if (c.v6 && (v & c.mask) === c.base) return true;
+      if (!c.v6 && m4 !== null && ((m4 & c.mask) >>> 0) === c.base) return true;
+    }
+    return false;
+  }
+  const v = ipv4ToInt(s); if (v === null) return false;
+  for (const c of nets) if (!c.v6 && ((v & c.mask) >>> 0) === c.base) return true;
+  return false;
+}
+
+// Cloudflare-verified bots of any category, not only the crawlers on our own list.
+function cfVerifiedBot(cf) {
+  return !!(cf && (cf.botManagement?.verifiedBot === true || cf.client?.bot === true || cfVerifiedCategory(cf)));
+}
+
+// Write-side gate, decided when the canary fires (the origin's verdict is checked later).
+function canaryFastBlockEligible(env, request, cf, ip, canary, verifiedCrawler) {
+  if (!canaryFastBlockOn(env) || !canary || canary.type === 'php2shell_boundary') return false;
+  if (verifiedCrawler || cfVerifiedBot(cf) || trapLooksInduced(request, cf)) return false;
+  return !!canonicalIp(ip) && !isProtectedIp(ip, env);
+}
+
+function boundedSet(map, max, k, v) {
+  if (map.has(k)) map.delete(k);
+  else if (map.size >= max) map.delete(map.keys().next().value);
+  map.set(k, v);
+}
+
+const canaryBlockKey = (k) => new Request(`https://edge-shield-canary-block.invalid/${encodeURIComponent(k)}`);
+const canaryKvKey = (k) => `canary-block:${k}`;
+const canaryKv = (env) => (env && env.CANARY_BLOCKS && typeof env.CANARY_BLOCKS.get === 'function' ? env.CANARY_BLOCKS : null);
+
+// Called after the origin answered for a canary hit. Blocks only on 'indexed' or 'shed'.
+async function recordCanaryBlock(env, ip, verdict, now = Date.now()) {
+  if (verdict !== 'indexed' && verdict !== 'shed') return false;
+  if (!canaryFastBlockOn(env) || isProtectedIp(ip, env)) return false;
+  const k = canonicalIp(ip); if (!k) return false;
+  const expires = now + CANARY_BLOCK_TTL_S * 1000;
+  boundedSet(canaryBlocks, CANARY_BLOCK_MAX, k, expires);
+  canaryNegative.delete(k);
+  const writes = [];
+  try {
+    writes.push(caches.default.put(canaryBlockKey(k), new Response(String(expires), {
+      headers: { 'Content-Type': 'text/plain', 'Cache-Control': `max-age=${CANARY_BLOCK_TTL_S}` } })));
+  } catch { /* no Cache API: this isolate still blocks */ }
+  const kv = canaryKv(env);
+  if (kv) writes.push(kv.put(canaryKvKey(k), String(expires), { expirationTtl: CANARY_BLOCK_TTL_S }));
+  await Promise.allSettled(writes);
+  console.log(JSON.stringify({ shield: 'canary-block', action: 'recorded', ttl_s: CANARY_BLOCK_TTL_S, kv: !!kv }));
+  return true;
+}
+
+// Read side. Caller has already excluded verified crawlers/bots; protection is re-checked here.
+async function canaryBlocked(env, ip, ctx, now = Date.now()) {
+  if (!canaryFastBlockOn(env) || isProtectedIp(ip, env)) return false;
+  const k = canonicalIp(ip); if (!k) return false;
+  const exp = canaryBlocks.get(k);
+  if (exp !== undefined) { if (exp > now) return true; canaryBlocks.delete(k); }
+  const neg = canaryNegative.get(k);
+  if (neg !== undefined && now - neg < CANARY_NEG_MS) return false;
+  let found = 0;
+  try {
+    const hit = await caches.default.match(canaryBlockKey(k));
+    if (hit) found = Number(await hit.text()) || (now + 60_000);
+  } catch { /* Cache API trouble: fall through */ }
+  const kv = canaryKv(env);
+  if (!found && kv) {
+    try {
+      const v = await kv.get(canaryKvKey(k));
+      if (v) {
+        found = Number(v) || (now + 60_000);
+        // Write through to this data center so its other isolates skip the KV read.
+        const ttl = Math.max(60, Math.floor((found - now) / 1000));
+        const put = (async () => { try { await caches.default.put(canaryBlockKey(k), new Response(String(found),
+          { headers: { 'Cache-Control': `max-age=${ttl}` } })); } catch { /* fine */ } })();
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(put);
+      }
+    } catch { /* KV trouble: not blocked (fail open) */ }
+  }
+  if (found > now) { boundedSet(canaryBlocks, CANARY_BLOCK_MAX, k, found); return true; }
+  boundedSet(canaryNegative, CANARY_NEG_MAX, k, now);
+  return false;
+}
+
+function canaryBlockedResponse(ip, request, env, rayId) {
+  const r = blockedResponse(ip, request, env, rayId);
+  r.headers.set('X-Blocked-Reason', 'canary-trap');
+  return r;
+}
+// END CANARY FAST BLOCK
 
 // ================================================================
 // FEED-EFFICACY REPORTING — close the liveness loop
@@ -2661,11 +2888,11 @@ async function postFeedHits(env, zone, hits) {
   try {
     const resp = await fetch(`${DUGGANUSA_API}/feed/hit`, {
       method: 'POST',
-      headers: {
+      headers: ownApiHeaders(env, {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
         'User-Agent': SHIELD_UA
-      },
+      }),
       body: JSON.stringify({
         consumer_kind: 'edge-shield',
         ...(zone ? { zone } : {}),
@@ -2850,7 +3077,14 @@ async function handleFetch(request, env, ctx, obs) {
     // Straight to origin, untouched: no 418, no 403, no canary, no rate limit, no
     // header rewrite. See isSensorHost().
     if (isSensorHost(hostname, cfg)) {
-      return fetch(request);
+      // The one exception to "untouched" (2.39.0): a CLIENT copy of the edge-proof header is
+      // removed, as on every other forward ("stripped on every forward, everywhere", above). The
+      // secret itself is never added here, so a sensor's origin cannot mistake raw traffic for
+      // shield-vetted traffic, and a forged header never reaches it. Without the header the request
+      // is forwarded as the same object.
+      return fetch(request.headers.has(ORIGIN_EDGE_HEADER) ? (() => {
+        const h = new Headers(request.headers); h.delete(ORIGIN_EDGE_HEADER); return new Request(request, { headers: h });
+      })() : request);
     }
 
     // MTA-STS policy (RFC 8461) for dugganusa.com mail. Served by the shield so the
@@ -2939,8 +3173,10 @@ async function handleFetch(request, env, ctx, obs) {
 
     // Refresh IOC cache in background
     // (Skipped entirely when IOC blocking is off: no point spending API calls.)
+    let iocPull = null;
     if (apiKey && cfg.iocBlocking) {
-      ctx.waitUntil(refreshIOCs(apiKey, cfg));
+      iocPull = refreshIOCs(apiKey, cfg, env);
+      ctx.waitUntil(iocPull);
     }
 
     // ============================================================
@@ -3066,6 +3302,8 @@ async function handleFetch(request, env, ctx, obs) {
     // Same stand-aside: a listed IP that walks into a trap is already known, so a 403 buys
     // nothing a decoy does not. The match is still REPORTED — only the 403 is withheld, or
     // the feed-efficacy (liveness) axis would quietly lose every hit that landed on a trap.
+    // Cold isolate (2.39.0): wait, bounded, for the one in-flight list pull. See awaitColdIOCs.
+    if (iocPull && !verifiedCrawler && ip && !iocCache.ipsLoadedAt) await awaitColdIOCs(iocPull);
     if (cfg.iocBlocking && !verifiedCrawler && ip && checkIOC(ip)) {
       // Report the hit to the feed-efficacy (liveness) axis — non-blocking,
       // privacy-preserving (indicator only, never the visitor/asset). In observe
@@ -3084,6 +3322,18 @@ async function handleFetch(request, env, ctx, obs) {
     // Stands aside for a canary path exactly like LAYER 1 and LAYER 2 do (2.21.0): a trapped
     // path is answered by the decoy, and the secret-file probe handler keeps its precedence.
     if (sweep && cfg.sweepMode === 'block' && !cfg.observe && !canary) return sweepResponse(ip, request, env, rayId);
+
+    // ============================================================
+    // LAYER 2.7: CANARY FAST BLOCK (2.39.0) — this address took a canary moments ago
+    // ============================================================
+    // Stands aside for a canary path like LAYER 1 and 2. Never applies to a verified crawler, a
+    // Cloudflare-verified bot or a protected address (re-checked inside canaryBlocked).
+    // Skipped entirely when honeypots are off: nothing on this deployment can have written a block.
+    if (honeypotsEnabled && !canary && ip && !verifiedCrawler && !cfVerifiedBot(cf) && await canaryBlocked(env, ip, ctx)) {
+      if (!cfg.observe) return canaryBlockedResponse(ip, request, env, rayId);
+      observed.push('canary-block');
+      logObserved('canary-block-403', ip, hostname, reqUrl.pathname, rayId);
+    }
 
     // ============================================================
     // LAYER 3: Honeypot canaries — trap recon, harvest fingerprints
@@ -3154,7 +3404,10 @@ async function handleFetch(request, env, ctx, obs) {
           path, asn: cf.asn, colo: cf.colo, ...tell }));
       } else {
         // Index the attacker's fingerprint into the STIX feed (non-blocking)
-        ctx.waitUntil(indexHoneypotHit(env, request, cf, canary, tell));
+        const fastBlock = canaryFastBlockEligible(env, request, cf, ip, canary, verifiedCrawler);
+        ctx.waitUntil(indexHoneypotHit(env, request, cf, canary, tell)
+          .then((verdict) => (fastBlock ? recordCanaryBlock(env, ip, verdict) : false))
+          .catch(() => false));
       }
       // Return convincing fake response — waste their time
       return honeypotResponse(request, cf, canary);

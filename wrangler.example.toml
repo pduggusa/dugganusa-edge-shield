@@ -107,6 +107,22 @@ HONEYPOTS_ENABLED = "false"
 # or "false" if you run a real NetScaler behind these hosts. Unset = on only for
 # DugganUSA's own zones, off for yours. [unset]
 # APPLIANCE_CANARIES = "true"
+
+# Canary fast block (2.39.0). When a decoy is hit AND DugganUSA's API confirms it took the
+# record, the source address is blocked at once: in that isolate, in that data center (Cache
+# API, no binding), and everywhere if you bind a KV namespace as CANARY_BLOCKS. Each block
+# lasts 24h. Never applied to verified crawlers or Cloudflare-verified bots. Only runs when
+# HONEYPOTS_ENABLED is on. "false" turns it off. [true]
+# CANARY_FAST_BLOCK = "false"
+#
+# Addresses that must NEVER be fast-blocked (your office, your own monitoring): put them in a
+# secret, not here:  npx wrangler secret put PROTECTED_IPS -c wrangler.local.toml
+# Comma or space separated IPs and CIDRs, IPv4 and IPv6. A bare IPv6 address covers its /64.
+#
+# Optional, cross-data-center fast block (KV reads/writes are billed by Cloudflare):
+# [[kv_namespaces]]
+# binding = "CANARY_BLOCKS"
+# id = "<namespace id from: npx wrangler kv namespace create CANARY_BLOCKS>"
 # WEBSHELL_HUNT_CANARIES = "true"   # webshell-hunt decoy (cache.php behind a repeated-directory chain); unset = DugganUSA zones only
 
 # Harvested-path observation (2.15.0): requests on paths from public exploit PoCs are passed

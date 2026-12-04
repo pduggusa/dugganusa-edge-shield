@@ -2,6 +2,38 @@
 
 All notable changes to DugganUSA Edge Shield are documented here.
 
+## 2.39.0 — 2026-12-04
+
+- **Cold isolates no longer start on an empty list.** The feed refresh runs in the background, so a
+  fresh isolate checked its first requests against nothing, and a listed address that landed on a new
+  isolate walked straight in. A request that would be IOC-checked while the isolate has never held an
+  IP list now waits for the ONE in-flight pull (concurrent cold requests share a single promise, so they
+  never fan out). The pull is normally the data-center cached copy, so the wait is a cache read and a
+  parse. FAIL OPEN: one deadline per isolate (1.5s from the first cold request), not per request, so a
+  hung feed costs that much once and then traffic flows as before; a failed pull ends the wait at once.
+- **A canary hit blocks its source now, not after the next feed refresh.** Before, a hit only filed a
+  record and the address was blocked once it reached `ips.csv` and the next refresh pulled it. Now, once
+  the API confirms it took the record (so its protected-address guard ran and did not skip it), the
+  address gets a 403 with `X-Blocked-Reason: canary-trap`: in the same isolate at once, in the same data
+  center through the Cache API (no binding needed), and in every data center when a KV namespace is bound
+  as `CANARY_BLOCKS` (optional). Blocks last 24h. A canary path still answers its decoy.
+- **Never fast-blocked:** addresses in the new `PROTECTED_IPS` secret (IPv4 and IPv6; a bare IPv6
+  address covers its /64, since privacy addresses rotate inside it), re-checked on every read so adding
+  an address lifts a block at once; Cloudflare's shared Workers egress; anything the API reports as
+  protected; verified crawlers and any Cloudflare-verified bot; hits that look induced (link previewers,
+  mail scanners, page-initiated loads); and any hit the API did not answer for. `CANARY_FAST_BLOCK =
+  "false"` turns it off; observe mode tags it instead of blocking.
+- **Read cost:** a Map lookup; on a miss one Cache API match (plus one KV get when bound), and a "not
+  blocked" answer is remembered per isolate for 30s.
+- **The Worker's own API calls carry the origin edge proof** (`x-dugganusa-edge`), under the same rule as
+  forwarded requests: only to hosts in `ORIGIN_EDGE_HOSTS`, never when `ORIGIN_EDGE_SECRET` is unset. The
+  origin had been counting these calls as unproven edge traffic. This reverses the 2.14.0 choice to keep
+  the secret off API calls; `test-origin-edge.mjs` is updated to the new contract.
+- **Sensor pass-through strips a client-supplied `x-dugganusa-edge`** (the one change to an otherwise
+  untouched request), so the "stripped on every forward" rule holds there too. The secret is never added.
+- Tests: `test-cold-start-fast-block.mjs` (38), `test-own-api-edge.mjs` (11); existing suites updated
+  for `ownApiHeaders`.
+
 ## 2.38.0 — 2026-12-04
 
 - **vBulletin canary.** CVE-2026-137330 ("vBulletin2Shell", Duarte Santos, disclosed 2026-12-01) is one guest POST to

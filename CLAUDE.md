@@ -238,6 +238,8 @@ warning in Workers Logs. Full comments live in `wrangler.example.toml`.
 | `WEBSHELL_HUNT_CANARIES` | unset | unset = DugganUSA zones only; `true` / `false`. Answers an inert lure page (title `403WebShell` and a `User :` line only: no form, input, script or link) to a `cache.php` reached through a directory chain with a repeated segment (a webshell hunt) and records the visit. Never traps a bare `/cache.php` |
 | `HARVESTED_OBSERVE` | unset | unset = DugganUSA zones only; `true` / `false`. Pass-through observation of public-PoC exploit paths; reports CVE, path, ASN, country and method to DugganUSA (never your hostname, the visitor's UA or network), never blocks |
 | `FEED_HIT_REPORTING` | `true` | `true` / `false` |
+| `CANARY_FAST_BLOCK` | `true` | `true` / `false`. A confirmed canary hit blocks its source for 24h (isolate + data center; all data centers with a `CANARY_BLOCKS` KV binding). Never verified crawlers/bots or `PROTECTED_IPS` (2.39.0) |
+| `PROTECTED_IPS` | none | **secret**. IPs/CIDRs (v4 and v6; a bare IPv6 address covers its /64) never fast-blocked |
 | `BLOCK_PAGE_CONTACT` | `butterbot@dugganusa.com` | a plain email address; the "Report a mistake" link on the HTML block page a browser sees (2.37.0). Anything else falls back to the default |
 | `SCHEMA_INJECT_HOSTS` | DugganUSA's hosts | comma list; `""` = none |
 | `SENSOR_HOSTS` | none | comma list of hosts or `*.example.com` |
@@ -251,7 +253,8 @@ deception rather than blocking, so they keep their own switch.
 
 - **Single file, zero dependencies.** No build step, no bundling.
 - **IOC cache in Worker memory**, refreshed from the data-center cache, which is
-  refreshed from the API at most every 10 minutes.
+  refreshed from the API at most every 10 minutes. A cold isolate waits (once, at most
+  1.5s, fail open) for the single in-flight pull before its first IOC check (2.39.0).
 - **SASE proxy safelist.** Zscaler/Netskope/Prisma traffic is employees, not
   scanners. A false positive from one means adding the org to `SASE_PROXY_ORGS`.
 - **Scanner detection is UA + ASN-org based**, not IP based (IPs rotate).
@@ -270,7 +273,8 @@ deception rather than blocking, so they keep their own switch.
 - **Tests extract the shipped code** rather than reimplementing it:
   `node test-config-observe.mjs`, `node test-appliance-canaries.mjs`,
   `node test-crawler-verify.mjs` (the last one uses real DNS), `node test-origin-edge.mjs`, `node test-path-origins.mjs`,
-  `node test-harvested-observe.mjs`, `node test-decoy-actions.mjs`, `node test-php2shell-boundary.mjs`.
+  `node test-harvested-observe.mjs`, `node test-decoy-actions.mjs`, `node test-php2shell-boundary.mjs`,
+  `node test-cold-start-fast-block.mjs`, `node test-own-api-edge.mjs`.
 
 ## Support
 

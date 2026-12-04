@@ -144,7 +144,7 @@ await test('an empty body is distinguishable from an unread one', async () => {
 });
 
 await test('the worker wires it in and flags carried_payload', async () => {
-  if (!/ctx\.waitUntil\(indexHoneypotHit\(env, request, cf, canary, tell\)\)/.test(src)) {
+  if (!/ctx\.waitUntil\(indexHoneypotHit\(env, request, cf, canary, tell\)/.test(src)) {
     throw new Error('indexHoneypotHit no longer receives the tell');
   }
   if (!/carried_payload: true/.test(src)) throw new Error('carried_payload flag missing');

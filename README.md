@@ -130,7 +130,7 @@ X-DugganUSA-IOCs: 1100000
 
 Build geo dashboards, detect anomalies, log city-level analytics — all from headers your origin already receives.
 
-**`x-dugganusa-edge` (2.14.0) is DugganUSA-only. You don't need it.** DugganUSA's own deployment sends it to DugganUSA's own origin so that origin can tell a request really came through the edge before it believes `cf-connecting-ip`. It is sent only when the `ORIGIN_EDGE_SECRET` secret is set and only to the hosts in `ORIGIN_EDGE_HOSTS` (default `analytics.dugganusa.com`), so a customer deployment sends nothing. Leave both unset. Any copy of the header a client sends is stripped before your origin sees it. If you want the same protection for your own origin, set both on your own Worker, compare the value in constant time at the origin, and only then trust `cf-connecting-ip`.
+**`x-dugganusa-edge` (2.14.0) is DugganUSA-only. You don't need it.** DugganUSA's own deployment sends it to DugganUSA's own origin so that origin can tell a request really came through the edge before it believes `cf-connecting-ip`. It is sent only when the `ORIGIN_EDGE_SECRET` secret is set and only to the hosts in `ORIGIN_EDGE_HOSTS` (default `analytics.dugganusa.com`), so a customer deployment sends nothing. Since 2.39.0 the same rule covers the Worker's own calls to the DugganUSA API (feed pulls and reports). Leave both unset. Any copy of the header a client sends is stripped before your origin sees it. If you want the same protection for your own origin, set both on your own Worker, compare the value in constant time at the origin, and only then trust `cf-connecting-ip`.
 
 ---
 
@@ -306,6 +306,14 @@ a third party. Get a DPA in place or disable the feature before deploying.
 
 **To disable honeypots entirely**, set `HONEYPOTS_ENABLED = "false"` in your
 `wrangler.local.toml` vars. IOC blocking is unaffected.
+
+**A canary hit blocks its source for 24 hours (2.39.0).** Once DugganUSA's API confirms it
+took the record, the address gets a 403 (`X-Blocked-Reason: canary-trap`) on your zones at
+once, instead of after the next feed refresh: in the same isolate, in the same Cloudflare
+data center, and everywhere if you bind a KV namespace as `CANARY_BLOCKS`. Verified crawlers
+and Cloudflare-verified bots are never blocked this way, nor is any address in the
+`PROTECTED_IPS` secret (IPs and CIDRs, IPv4 and IPv6; a bare IPv6 address covers its /64).
+`CANARY_FAST_BLOCK = "false"` turns it off. It follows `SHIELD_MODE`: observe mode only tags it.
 
 **NetScaler appliance canaries (2.4.0) are OFF on your zones by default.** They
 answer NetScaler Gateway login paths (`/vpn/`, `/logon/LogonPoint/`, `/cgi/login`,

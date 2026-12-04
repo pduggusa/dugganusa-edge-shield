@@ -2,6 +2,35 @@
 
 All notable changes to DugganUSA Edge Shield are documented here.
 
+## 2.38.0 — 2026-12-04
+
+- **vBulletin canary.** CVE-2026-137330 ("vBulletin2Shell", Duarte Santos, disclosed 2026-12-01) is one guest POST to
+  `/ajax/render/contententry_editor` whose attachment settings reach `unserialize()`. Public exploit; VulnCheck KEV
+  2026-12-03 from its own canaries. `/ajax/render/` and `/ajax/api/` (the route family that also carried CVE-2019-16759,
+  CVE-2020-17496, CVE-2025-48827 and CVE-2026-61511) now answer the inert admin decoy as `vbulletin_scan`, with
+  `exploit_path` on the known exploited routes. The same route passed as `?routestring=ajax/render/...` is caught too
+  (`routestring: true` in `honeypot_meta`); the request-body form is not.
+- **Measured first.** `scripts/ttp-check.js` 2026-09-01..12-04: **21 edge blocks** on `/ajax/render/contententry_editor`,
+  all on 2026-12-03 17:18-21:26 UTC from 4 IPs (AS7713, AS63859, AS200177, AS152929), 0 canary hits, 0 origin captures.
+  They were blocked, so we kept the path and nothing they sent. The canary records the POST tell on the next one.
+- **TeamCity canary.** CVE-2026-136858 (build-agent impersonation, JetBrains 2026-12) rides the agent protocol, which is
+  plain HTTP(S) on the server's own port; JetBrains' mitigation is to fence `/app/agents` by source IP. `/app/agents/`
+  and `/app/rest/` now answer the admin decoy as `teamcity_scan` (`exploit_path` on `/app/agents` and `RPC2`, which also
+  covers CVE-2026-63077 and CVE-2023-42793, both KEV). Baseline: 0 requests to `/app/agents`; 1 block on
+  `/app/rest/server` (2026-10-28, a JNDI-UA sprayer). Honest limit: the decoy cannot hold an agent conversation, so only
+  the first request is recorded.
+- **App-console families can now carry exploit markers** (`exploit` list per family -> `exploit_path`). Older families
+  have none and are unchanged.
+- **Collisions checked.** `/ajax/render/*`, `/ajax/api/*`, `/app/agents/*`, `/app/rest/*` 404 on www (Wix), apex,
+  analytics, security, docs, finops and aipmsec.com; nothing of ours reads `routestring`. Bare `/ajax` and `/app/` are NOT
+  trapped. Like every app-console family these run only where appliance canaries are enabled (our zones by default).
+- **Not added, and why.** GPAC CVE-2026-138294 has no product path: the exploit is `GET /../../etc/hostname` at any path,
+  and Cloudflare answers plain and `%2e%2e` traversal with a 400 before the Worker runs (measured 2.20.0), so a canary
+  could only see generic traversal, never GPAC. Acronis Backup for cPanel/Plesk CVE-2026-87887: Acronis (SEC-12645)
+  publishes no endpoint, no public PoC exists, and the plugin lives behind the WHM/Plesk admin ports; the existing
+  `/cpanel/`, `/whm/` and `/cgi-sys/` canaries already cover the panel front door. A guessed plugin path would be noise.
+- Tests: `test-appconsole-canaries.mjs` (+ trap, exploit_path, routestring and near-miss cases; 132 pass).
+
 ## 2.37.0 — 2026-11-28
 
 - **A blocked person now gets a readable page and a way to say "this is wrong".** Before, a browser that

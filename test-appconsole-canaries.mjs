@@ -22,7 +22,9 @@ const slice = (from, to) => {
 };
 
 const code = slice('const APPCONSOLE_CANARIES = [', 'function getApplianceCanary(path) {');
-const getAppConsoleCanary = new Function(`${code}; return getAppConsoleCanary;`)();
+const decodeSrc = slice('function safeDecode(path) {', 'function getCanary(path) {');
+const { getAppConsoleCanary, getVbulletinRoutestringCanary } =
+  new Function(`${decodeSrc}; ${code}; return { getAppConsoleCanary, getVbulletinRoutestringCanary };`)();
 
 const lower = (p) => p.toLowerCase();
 const withSlash = (p) => (lower(p).endsWith('/') ? lower(p) : lower(p) + '/');
@@ -67,6 +69,20 @@ for (const [p, type] of [
   ['/sap/bc/gui/sap/its/webgui', 'sap_netweaver_scan'],
   ['/sap/public/info', 'sap_netweaver_scan'],
   ['/sap/opu/odata/sap/', 'sap_netweaver_scan'],
+  // vBulletin (2.38.0): CVE-2026-137330 vBulletin2Shell. 21 edge blocks on this exact path 2026-12-03, 0 canary hits.
+  ['/ajax/render/contententry_editor', 'vbulletin_scan'],
+  ['/Ajax/Render/Contententry_editor/', 'vbulletin_scan'],          // case-varied form seen at our edge 2026-12-03
+  ['/ajax/render/widget_php', 'vbulletin_scan'],                    // CVE-2019-16759 (KEV)
+  ['/ajax/render/widget_tabbedcontainer_tab_panel', 'vbulletin_scan'],  // CVE-2020-17496 (KEV)
+  ['/ajax/render/pagenav', 'vbulletin_scan'],
+  ['/ajax/render', 'vbulletin_scan'],                               // prefix entries match the bare directory too                       // CVE-2026-61511
+  ['/ajax/api/ad/replaceAdTemplate', 'vbulletin_scan'],             // CVE-2025-48827 family
+  // TeamCity (2.38.0): CVE-2026-136858 agent impersonation; CVE-2026-63077 agent polling; CVE-2023-42793 REST.
+  ['/app/agents', 'teamcity_scan'],
+  ['/app/agents/v1/register', 'teamcity_scan'],
+  ['/app/agents/v1/commands/next', 'teamcity_scan'],
+  ['/app/rest/server', 'teamcity_scan'],
+  ['/app/rest/users/id:1/tokens/RPC2', 'teamcity_scan'],
 ]) {
   const r = hit(p);
   ok(`${p} -> ${type}`, r && r.type === type && r.fake === 'admin' && !!r.product);
@@ -78,6 +94,32 @@ ok('/ZABBIX/', (hit('/ZABBIX/') || {}).type === 'zabbix_scan');
 ok('/WebTools/Control/Main', (hit('/WebTools/Control/Main') || {}).type === 'ofbiz_scan');
 ok('/IRJ/Portal', (hit('/IRJ/Portal') || {}).type === 'sap_netweaver_scan');
 ok('/DevelopmentServer/MetadataUploader', (hit('/DevelopmentServer/MetadataUploader') || {}).type === 'sap_netweaver_scan');
+
+console.log('\nexploit_path marks the exploited routes, not every hit in the family:');
+ok('contententry_editor is exploit_path', hit('/ajax/render/contententry_editor').exploit_path === true);
+ok('/ajax/render/widget_php is exploit_path', hit('/ajax/render/widget_php').exploit_path === true);
+ok('/ajax/render/something_else is NOT exploit_path', hit('/ajax/render/something_else').exploit_path === undefined);
+ok('/app/agents/v1/register is exploit_path', hit('/app/agents/v1/register').exploit_path === true);
+ok('/app/rest/users/id:1/tokens/RPC2 is exploit_path', hit('/app/rest/users/id:1/tokens/RPC2').exploit_path === true);
+ok('/app/rest/server is NOT exploit_path (version fingerprint)', hit('/app/rest/server').exploit_path === undefined);
+ok('older families carry no exploit_path', hit('/manager/html').exploit_path === undefined);
+
+console.log('\nvBulletin routestring (query) form:');
+for (const q of [
+  '?routestring=ajax/render/contententry_editor',
+  '?routestring=ajax%2Frender%2Fcontententry_editor',
+  '?foo=1&RouteString=/ajax/render/widget_php',
+  '?routestring=ajax/api/ad/replaceAdTemplate',
+]) {
+  const r = getVbulletinRoutestringCanary(q);
+  ok(`${q} -> vbulletin_scan`, r && r.type === 'vbulletin_scan' && r.fake === 'admin' && r.routestring === true);
+}
+ok('routestring contententry_editor is exploit_path',
+  getVbulletinRoutestringCanary('?routestring=ajax/render/contententry_editor').exploit_path === true);
+for (const q of ['', '?', '?routestring=', '?routestring=forum/general', '?routestring=ajaxrender', '?route=ajax/render/x',
+  '?q=routestring=ajax/render/x', '?utm_source=ajax/render/', '?routestring=%E0%A4%A']) {
+  ok(`${JSON.stringify(q)} does not trap`, getVbulletinRoutestringCanary(q) === null);
+}
 
 console.log('\nmust NOT trap — our own surface and ordinary visitors:');
 for (const p of [
@@ -95,6 +137,10 @@ for (const p of [
   '/sap', '/sap/', '/sap-partners', '/sap/careers', '/sapphire',   // bare /sap is ordinary; only bc/public/opu trap
   '/portal', '/portal/irj', '/irjx', '/nwaf', '/nwa-report',       // near-misses
   '/ctcx', '/webdynprox', '/developmentservers',
+  '/ajax', '/ajax/', '/ajax/search.php', '/ajaxrender/x', '/ajax/renderer/x',   // bare /ajax is generic
+  '/ajax/apix', '/api/ajax/render/x',
+  '/app', '/app/', '/app/composer.json', '/app/log_viewer/index', '/app/agentsx', '/app/restful', '/apps/agents/',  // bare /app/ is generic
+  '/rest/api/2/serverInfo', '/agents', '/teamcity',
 ]) {
   ok(`${p} does not trap`, hit(p) === null);
 }

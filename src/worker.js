@@ -1502,12 +1502,75 @@ const APPCONSOLE_CANARIES = [
     exact: ['/irj', '/nwa', '/developmentserver/metadatauploader', '/ctc', '/webdynpro'],
     prefixes: ['/irj/', '/nwa/', '/developmentserver/', '/ctc/', '/webdynpro/', '/sap/bc/', '/sap/public/',
                '/sap/opu/'] },
+  // vBulletin (2.38.0, 2026-12-04). CVE-2026-137330 "vBulletin2Shell" (Duarte Santos, disclosed 2026-12-01,
+  // duartecsantos.github.io/posts/vbulletin2shell/): ONE guest POST to /ajax/render/contententry_editor with
+  // conversation[attachments][0][settings] carrying a serialized Guzzle gadget chain reaches unserialize() in
+  // includes/vb5/template/bbcode.php and runs commands. Public exploit; VulnCheck KEV 2026-12-03, reported exploited by
+  // VulnCheck canaries. Fixed by Patch Level 1 for 6.2.2/6.2.3/6.2.4 (2026-11-19). The same /ajax/render/ and
+  // /ajax/api/ route family carried CVE-2019-16759 (widget_php, KEV), CVE-2020-17496 (widget_tabbedcontainer_tab_panel,
+  // KEV), CVE-2025-48827 (ajax/api/ad/*) and CVE-2026-61511 (pagenav), so the pack traps the family, not one route.
+  // MEASURED FIRST (scripts/ttp-check.js, 2026-09-01..12-04): 21 edge BLOCKS on 2026-12-03 17:18-21:26 UTC from 4 IPs
+  // (AS7713 x14, AS63859 x5, AS200177, AS152929 'hk-vbscan/1.1'), all /ajax/render/contententry_editor, two of them
+  // case-varied (/Ajax/Render/Contententry_editor/); 0 canary hits, 0 origin captures; denominators 755,966 blocks,
+  // 181,173 canary docs, 2,929 origin. They were BLOCKED, so we hold the path and nothing they sent: no decoy, no
+  // body tell. A canary records the POST tell (field NAMES only, see WHAT THEY SENT) on the next one.
+  // COLLISION CHECKED 2026-12-04: /ajax/render/* and /ajax/api/* 404 on www (Wix), apex, analytics, security, docs,
+  // finops and aipmsec.com. Bare /ajax is NOT trapped (generic; plenty of sites serve /ajax/*.php).
+  // The researcher notes vBulletin also takes the route as ?routestring=ajax/render/...: that form is caught by
+  // getVbulletinRoutestringCanary below, because edge records drop the query string (a ttp-check zero on it is UNKNOWN).
+  { type: 'vbulletin_scan', product: 'vbulletin',
+    exact: ['/ajax/render/contententry_editor'],
+    prefixes: ['/ajax/render/', '/ajax/api/'],
+    exploit: ['contententry_editor', 'widget_php', 'widget_tabbedcontainer_tab_panel', 'pagenav', 'adtemplate'] },
+  // JetBrains TeamCity (2.38.0, 2026-12-04). CVE-2026-136858 (JetBrains, 2026-12): an unauthenticated attacker can
+  // impersonate a build agent and intercept builds, read build secrets and tamper with artifacts. No public exploit,
+  // not in CISA KEV. The agent protocol is plain HTTP(S) on the server's own port (8111 bare, 443 behind a proxy), and
+  // JetBrains' own mitigation is a path rule: "allow requests to /app/agents and its subpaths only from IP addresses
+  // where you expect legitimate build agents to originate." So the path is the exposure, and a canary on it is
+  // meaningful: anyone POSTing to /app/agents/ on a zone with no TeamCity is spraying the agent protocol. Same prefix
+  // carries CVE-2026-63077 (agent polling deserialization, KEV 2026-08-05, ransomware use Known; harvested PoCs hit
+  // /app/agents/v1/register and /app/agents/v1/commands/*), and /app/rest/ carries CVE-2023-42793 (KEV,
+  // /app/rest/users/id:1/tokens/RPC2) plus the /app/rest/server version fingerprint.
+  // HONEST LIMIT: impersonation is a multi-step agent conversation; an inert decoy cannot complete it, so we record the
+  // first request (path, method, body tell) and nothing after the decoy stops making sense to the client.
+  // MEASURED FIRST (2026-09-01..12-04): 0 requests to /app/agents in 755,966 blocks, 181,173 canary docs, 2,929 origin
+  // captures; 1 block on /app/rest/server (2026-10-28, AS201814, a ${jndi:...} user agent: a generic sprayer); 2 blocks
+  // on /.teamcity and /teamcity-config.zip (2026-11-18, AS48090, config-file recon, not trapped here). 8 more hits
+  // were readers of our own /post/teamcity-... page, excluded.
+  // COLLISION CHECKED 2026-12-04: /app/agents/* and /app/rest/* 404 on www, apex, analytics, security, docs, finops and
+  // aipmsec.com. Bare /app/ is NOT trapped: other products (and harvested PoCs for them) use /app/*, and so might we.
+  { type: 'teamcity_scan', product: 'jetbrains-teamcity',
+    exact: ['/app/agents', '/app/rest'],
+    prefixes: ['/app/agents/', '/app/rest/'],
+    exploit: ['/app/agents', 'rpc2'] },
 ];
 
 function getAppConsoleCanary(lower, withSlash) {
   for (const fam of APPCONSOLE_CANARIES) {
     if (fam.exact.includes(lower) || fam.prefixes.some(pre => withSlash.startsWith(pre))) {
-      return { type: fam.type, fake: 'admin', product: fam.product };
+      const exploit = (fam.exploit || []).some(m => lower.includes(m));
+      return { type: fam.type, fake: 'admin', product: fam.product, ...(exploit ? { exploit_path: true } : {}) };
+    }
+  }
+  return null;
+}
+
+// vBulletin routes requests by `routestring` too: /index.php?routestring=ajax/render/contententry_editor reaches
+// the same handler as the path form, and Duarte Santos' stopgap tells defenders to block it "in the query string and
+// the body too". getApplianceCanary() sees only the pathname, so this reads the QUERY for that one parameter. Only
+// the ajax/render/ and ajax/api/ route families trap: nothing of ours reads a routestring parameter (checked
+// 2026-12-04: /?routestring=... returns the ordinary home page on every zone we run). The body form is not seen here.
+function getVbulletinRoutestringCanary(search) {
+  if (!search || search.length < 2) return null;
+  let params;
+  try { params = new URLSearchParams(search); } catch { return null; }
+  for (const [k, v] of params) {
+    if (k.toLowerCase() !== 'routestring') continue;
+    const route = safeDecode(v).toLowerCase().replace(/^\/+/, '');
+    if (route.startsWith('ajax/render/') || route.startsWith('ajax/api/')) {
+      const exploit = APPCONSOLE_CANARIES.find(f => f.type === 'vbulletin_scan').exploit.some(m => route.includes(m));
+      return { type: 'vbulletin_scan', fake: 'admin', product: 'vbulletin', routestring: true,
+        ...(exploit ? { exploit_path: true } : {}) };
     }
   }
   return null;
@@ -2510,6 +2573,8 @@ async function indexHoneypotHit(env, request, cf, canary, tell = {}) {
       // separate from `product` because this is the TOOL/kit, not the vulnerable product.
       ...(canary.tool ? { tool: canary.tool } : {}),
       ...(canary.encoded_path ? { encoded_path: true } : {}),
+      // Set only by getVbulletinRoutestringCanary (2.38.0): the route came in ?routestring=, not the path.
+      ...(canary.routestring ? { routestring: true } : {}),
       // exploit_path was computed for Ivanti/Cisco/Palo/SharePoint since 2.10.0 but never
       // persisted here, so every exploit marker was dropped before indexing. Fixed 2.12.0.
       ...(canary.exploit_path ? { exploit_path: true } : {}),
@@ -2981,7 +3046,8 @@ async function handleFetch(request, env, ctx, obs) {
     // but the exemption stays consistent rather than special-cased per canary type.
     const canary = (honeypotsEnabled && !verifiedCrawler)
       ? (getCanary(path) || getPhp2ShellBoundaryCanary(request) ||
-         (applianceCanariesEnabled(env, hostname) ? getApplianceCanary(path) : null) ||
+         (applianceCanariesEnabled(env, hostname)
+           ? (getApplianceCanary(path) || getVbulletinRoutestringCanary(reqUrl.search)) : null) ||
          (webshellHuntCanariesEnabled(env, hostname) ? getWebshellHuntCanary(path) : null))
       : null;
 

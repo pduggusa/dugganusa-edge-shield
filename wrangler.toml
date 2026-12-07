@@ -136,6 +136,10 @@ routes = [
   # blocking, the per-IP rate limit and the canaries run here too. Search is POST-on-submit
   # (~4 requests per page), far under RL_ANON 100/min.
   { pattern = "epstein.dugganusa.com/*", zone_name = "dugganusa.com" },
+  { pattern = "owa.dugganusa.com/*", zone_name = "dugganusa.com" },
+  { pattern = "exchange.dugganusa.com/*", zone_name = "dugganusa.com" },
+  { pattern = "adfs.dugganusa.com/*", zone_name = "dugganusa.com" },
+  { pattern = "rdweb.dugganusa.com/*", zone_name = "dugganusa.com" },
   { pattern = "aipmsec.com/*", zone_name = "aipmsec.com" },
   # DRONE: deliberately NO catch-all on security.dugganusa.com. The drone is a SENSOR -- it
   # must see raw background radiation (scanners, probes, IOC-listed IPs). A shield in front

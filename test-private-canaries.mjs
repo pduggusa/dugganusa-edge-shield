@@ -124,5 +124,12 @@ const handler = slice('function handlePrivateCanary', '\n}\n');
 check('#2 an induced exploit-shaped hit is kept below the floor, not dropped', /\(!induced \|\| canary\.exploit_path\)/.test(handler), true);
 check('#2 an induced request still never earns a ban', privateCanaryEarned(req('GET'), '198.51.100.30', pick(env, OWN, '/zz-x/run'), true, t0), null);
 
+// Security review of 2.41.1 (two findings).
+check('#2.1 an exploit-shaped request on a watched path never reaches the origin with its payload',
+  /const stripPayload = !!\(privateWatch && privateWatch\.exploit_path\)/.test(src) &&
+  /stripPayload\s*\?[\s\S]{0,200}u\.search = ''[\s\S]{0,200}method: 'GET'/.test(src), true);
+check('#2.2 a secret-file probe keeps precedence over the private watch',
+  /fake === 'none' &&\s*!\(applianceCanariesEnabled\(env, hostname\) && getSecretProbe\(path\)\)/.test(src), true);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

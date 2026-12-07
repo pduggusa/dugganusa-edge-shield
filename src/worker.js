@@ -3527,12 +3527,18 @@ async function handleFetch(request, env, ctx, obs) {
     // A private entry with no decoy (fake 'none') answers EXACTLY as the site would (review 2.41.0 #1:
     // a made-up 404 is a fingerprint). It is watched, not answered: the blocking layers do NOT stand
     // aside for it and the request continues to the origin. An earned hit still indexes and fast-blocks.
-    const privateWatch = resolvedCanary && resolvedCanary.private && resolvedCanary.fake === 'none' ? resolvedCanary : null;
+    // Review 2.41.1 #2: a secret-file probe keeps its precedence (never indexed, not even sub-floor).
+    const privateWatch = resolvedCanary && resolvedCanary.private && resolvedCanary.fake === 'none' &&
+      !(applianceCanariesEnabled(env, hostname) && getSecretProbe(path)) ? resolvedCanary : null;
     const canary = privateWatch ? null : resolvedCanary;
     if (privateWatch) {
       const ut = urlTells(path, reqUrl.search);
       handlePrivateCanary(env, request, cf, ctx, ip, privateWatch, ut.length ? { url_tells: ut } : {}, verifiedCrawler);
     }
+    // Review 2.41.1 #1: an exploit-shaped request on a watched path never carries its payload to the
+    // origin. The origin is asked for the bare path (GET, no query, no body), so the answer is still
+    // the site's own and nothing about it marks the path as special.
+    const stripPayload = !!(privateWatch && privateWatch.exploit_path);
 
     // ============================================================
     // LAYER 1: Scanner detection — return 418 I'm a Teapot
@@ -3714,7 +3720,10 @@ async function handleFetch(request, env, ctx, obs) {
     // Pass to origin with enriched headers
     const newRequest = remapped
       ? new Request(remapped.toString(), { method: request.method, headers: newHeaders, redirect: 'manual' })
-      : new Request(request, { headers: newHeaders });
+      : stripPayload
+        ? (() => { const u = new URL(request.url); u.search = ''; newHeaders.delete('content-type'); newHeaders.delete('content-length');
+            return new Request(u.toString(), { method: 'GET', headers: newHeaders, redirect: 'manual' }); })()
+        : new Request(request, { headers: newHeaders });
 
     // LAYER 4.5: ARCHIVE SHIELD — see serveArchive(). Blog posts are the one surface
     // where the origin fails ~half of all cold reads, so they get cache-first with a

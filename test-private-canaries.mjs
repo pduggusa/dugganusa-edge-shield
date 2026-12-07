@@ -131,5 +131,13 @@ check('#2.1 an exploit-shaped request on a watched path never reaches the origin
 check('#2.2 a secret-file probe keeps precedence over the private watch',
   /fake === 'none' &&\s*!\(applianceCanariesEnabled\(env, hostname\) && getSecretProbe\(path\)\)/.test(src), true);
 
+// 2.42.0 look counter: a counter, never an identity.
+const looker = slice('function reportPrivateLook', '\n}\n');
+check('look report carries type, host, induced, exploit only',
+  /body: JSON\.stringify\(\{ kind: 'canary-look', type: canary\.type, host, induced: !!induced, exploit: !!canary\.exploit_path \}\)/.test(looker), true);
+check('look report never sends the address, UA or path',
+  !/cf-connecting-ip|user-agent'\)|pathname|\bip\b/.test(looker.replace(/'User-Agent': SHIELD_UA/, '')), true);
+check('every look is reported', /reportPrivateLook\(env, request, ctx, canary, induced\);/.test(src), true);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

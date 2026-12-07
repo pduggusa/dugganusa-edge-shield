@@ -1446,6 +1446,20 @@ function privateCanaryEarned(request, ip, canary, induced, now = Date.now()) {
   return r.entries.size >= 2 ? 'walked' : null;
 }
 
+// LOOK COUNTER (2.42.0): every private-canary look is counted at the origin for the internal canary
+// workbook (looks next to bans). The report is a COUNTER: the canary type, the host, and whether it was
+// induced or exploit-shaped. NEVER the visitor's address, user agent or path. Private canaries run on
+// our own zones only (unless a customer opts in), so the host named here is ours.
+function reportPrivateLook(env, request, ctx, canary, induced) {
+  if (!env || !env.DUGGANUSA_API_KEY || !ctx) return;
+  let host = ''; try { host = new URL(request.url).hostname; } catch { host = ''; }
+  ctx.waitUntil(fetch(`${DUGGANUSA_API}/threat-intel/honeypot`, {
+    method: 'POST',
+    headers: ownApiHeaders(env, { Authorization: `Bearer ${env.DUGGANUSA_API_KEY}`, 'Content-Type': 'application/json', 'User-Agent': SHIELD_UA }),
+    body: JSON.stringify({ kind: 'canary-look', type: canary.type, host, induced: !!induced, exploit: !!canary.exploit_path }),
+  }).catch(() => {}));
+}
+
 // One place that acts on a private canary hit (2.41.1), used by the decoy path (LAYER 3) and by the
 // pass-through path (fake 'none', resolved above LAYER 1). Earned: index at the canary floor and
 // fast-block, like a public canary. Not earned: count it. Review 2.41.0 #2: an induced request never
@@ -1464,6 +1478,7 @@ function handlePrivateCanary(env, request, cf, ctx, ip, canary, tell, verifiedCr
   }
   console.log(JSON.stringify({ shield: 'private-canary-look', type: canary.type, induced, exploit: !!canary.exploit_path,
     asn: cf.asn, colo: cf.colo, ...(tell && tell.body_fields ? { body_fields: tell.body_fields } : {}) }));
+  reportPrivateLook(env, request, ctx, canary, induced);
   if (canary.cve && isPlainIp(ip) && (!induced || canary.exploit_path)) {
     ctx.waitUntil(indexHarvestedTrapHit(env, request, cf,
       { ip, cve: canary.cve, path: `[private:${canary.type}]`, listGeneratedAt: 'private' }, 200).catch(() => {}));

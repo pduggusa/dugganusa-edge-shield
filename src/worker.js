@@ -1352,6 +1352,101 @@ function applianceCanariesEnabled(env, hostname) {
 }
 
 // ================================================================
+// PRIVATE CANARIES (2.41.0) — the list is NOT in this repo
+// ================================================================
+// WHY: this repo is public, so every path in CANARY_PATHS and the appliance lists is readable by
+// anyone who wants to scan around them. Private canaries come from the Worker secret
+// PRIVATE_CANARIES (a JSON array), set with `wrangler secret put` and never committed. This code
+// shows only the mechanism. Entry shape:
+//   { "p": "/path", "prefix": true|false, "host": "optional.exact.hostname",
+//     "type": "ttp_name", "fake": "owa|adfs|ms_401|sharepoint|none", "product": "...",
+//     "cve": "CVE-YYYY-NNNN" (optional), "exploit": true (optional),
+//     "exploit_if": ["substring of the lowercased decoded path+query", ...] (optional),
+//     "earn": "exploit-only" (optional: only an exploit marker earns; a POST or a walk never does) }
+// exploit-only exists for paths REAL clients use: mail apps POST to /autodiscover/autodiscover.xml on
+// the mail domain (and some retry with the account password on a 401), so that entry must answer 404
+// like the site always has and never ban a phone for asking where its mailbox is.
+// A missing or malformed secret means no private canaries, never an error. Scoped like the
+// appliance canaries (our own zones unless APPLIANCE_CANARIES says otherwise): a customer may run
+// the real product behind the same path, and a decoy would break it.
+//
+// EARN THE BAN (Patrick, 2026-12-07). Looking is not attacking: crawlers, curious people and a
+// prompted AI assistant can all request a login page once. A private canary bans only when the
+// visitor EARNS it:
+//   exploit  the entry is an exploit path, or the request carries an entry's exploit marker;
+//   submit   a POST to a private canary (they filled in the decoy form);
+//   walked   a second DISTINCT private canary from the same address within 10 minutes.
+// Anything less is a LOOK: logged for counting and, when the entry names a CVE, filed in the
+// unpromoted trap store (confidence 25, never published) exactly like a harvested-path trap.
+// An induced request (trapLooksInduced) never earns anything and never counts toward "walked".
+const PRIVATE_FAKES = new Set(['owa', 'adfs', 'ms_401', 'sharepoint', 'none']);
+const PRIVATE_MAX = 300;
+let privateCanaryCache = { raw: undefined, list: [] };
+function privateCanaryList(env) {
+  const raw = env && typeof env.PRIVATE_CANARIES === 'string' ? env.PRIVATE_CANARIES : '';
+  if (raw === privateCanaryCache.raw) return privateCanaryCache.list;
+  let list = [];
+  try {
+    const j = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(j)) {
+      list = j.filter(e => e && typeof e.p === 'string' && e.p.startsWith('/') && typeof e.type === 'string' && e.type)
+        .slice(0, PRIVATE_MAX)
+        .map(e => ({
+          p: e.p.toLowerCase(), prefix: e.prefix === true,
+          host: typeof e.host === 'string' && e.host ? e.host.toLowerCase() : null,
+          type: e.type.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48),
+          fake: PRIVATE_FAKES.has(e.fake) ? e.fake : 'none',
+          product: typeof e.product === 'string' ? e.product.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) : '',
+          cve: typeof e.cve === 'string' && /^CVE-\d{4}-\d{1,7}$/.test(e.cve) ? e.cve : null,
+          exploit: e.exploit === true,
+          exploitOnly: e.earn === 'exploit-only',
+          exploit_if: Array.isArray(e.exploit_if) ? e.exploit_if.filter(x => typeof x === 'string' && x).map(x => x.toLowerCase()).slice(0, 8) : [],
+        }));
+    }
+  } catch { list = []; }
+  privateCanaryCache = { raw, list };
+  return list;
+}
+
+function getPrivateCanary(env, path, search, hostname) {
+  const list = privateCanaryList(env);
+  if (!list.length) return null;
+  const host = String(hostname || '').toLowerCase();
+  const decoded = safeDecode(path).toLowerCase();
+  const encoded = decoded !== String(path).toLowerCase();
+  const full = decoded + safeDecode(String(search || '')).toLowerCase();
+  for (const p of [String(path).toLowerCase(), decoded]) {
+    const withSlash = p.endsWith('/') ? p : p + '/';
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (e.host && e.host !== host) continue;
+      const hit = e.prefix ? (withSlash.startsWith(e.p.endsWith('/') ? e.p : e.p + '/') || p === e.p) : p === e.p;
+      if (!hit) continue;
+      const exploit = e.exploit || e.exploit_if.some(m => full.includes(m));
+      return { type: e.type, fake: e.fake, product: e.product || undefined, private: true, entry: i,
+        ...(e.exploitOnly ? { exploit_only: true } : {}),
+        ...(e.cve ? { cve: e.cve } : {}), ...(exploit ? { exploit_path: true } : {}), ...(encoded ? { encoded_path: true } : {}) };
+    }
+  }
+  return null;
+}
+
+const PRIVATE_WALK_MS = 10 * 60 * 1000;
+const privateWalks = new Map(); // canonical ip -> { first, entries:Set }
+function privateCanaryEarned(request, ip, canary, induced, now = Date.now()) {
+  if (induced || !canary || !canary.private) return null;
+  if (canary.exploit_path) return 'exploit';
+  if (canary.exploit_only) return null; // a real client's path: looking, posting and walking never earn
+  if (String(request.method || '').toUpperCase() === 'POST') return 'submit';
+  const k = canonicalIp(ip); if (!k) return null;
+  let r = privateWalks.get(k);
+  if (!r || now - r.first > PRIVATE_WALK_MS) r = { first: now, entries: new Set() };
+  r.entries.add(canary.entry);
+  boundedSet(privateWalks, 5000, k, r);
+  return r.entries.size >= 2 ? 'walked' : null;
+}
+
+// ================================================================
 // APPLIANCE CANARIES — Fortinet FortiGate / FortiOS (2026-10-06)
 // ================================================================
 // Same blind spot, measured: 134,357 edge-honeypot records, zero FortiOS-shaped probes
@@ -2163,6 +2258,26 @@ function fortigateResponse() {
 
 // Minimal original markup, SharePoint-shaped headers. MicrosoftSharePointTeamServices and
 // SPRequestGuid are what fingerprinters key on. No Microsoft assets are copied.
+// Microsoft decoys for private canaries (2.41.0). Plain forms, no Microsoft artwork. A submitted
+// form is recorded as "submitted" only: the password field is never read or stored (bodyTell
+// records field NAMES, never values). Sprayed credentials can belong to real victims.
+function msHeaders(extra) {
+  return { 'Server': 'Microsoft-IIS/10.0', 'X-Powered-By': 'ASP.NET', 'X-AspNet-Version': '4.0.30319',
+    'request-id': crypto.randomUUID(), 'Cache-Control': 'no-store', ...extra };
+}
+function owaResponse() {
+  const body = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Outlook</title></head><body><form method="post" action="/owa/auth.owa" name="logonForm"><input type="hidden" name="destination" value="/owa/"><input type="hidden" name="flags" value="4"><label>Domain\\user name:<input type="text" name="username" autocomplete="off"></label><label>Password:<input type="password" name="password" autocomplete="off"></label><input type="submit" value="sign in"></form></body></html>`;
+  return new Response(body, { status: 200, headers: msHeaders({ 'Content-Type': 'text/html; charset=utf-8', 'X-OWA-Version': '15.2.1544.14', 'X-FEServer': 'EXCH01' }) });
+}
+function adfsResponse() {
+  const body = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Sign In</title></head><body><form method="post" id="loginForm" action="/adfs/ls/?client-request-id=${crypto.randomUUID()}"><input id="userNameInput" name="UserName" type="email" autocomplete="off"><input id="passwordInput" name="Password" type="password" autocomplete="off"><input type="hidden" name="AuthMethod" value="FormsAuthentication"><span id="submitButton" role="button">Sign in</span></form></body></html>`;
+  return new Response(body, { status: 200, headers: msHeaders({ 'Content-Type': 'text/html; charset=utf-8' }) });
+}
+function ms401Response() {
+  // What EWS, autodiscover, MAPI and remote PowerShell answer an anonymous client.
+  return new Response('', { status: 401, headers: msHeaders({ 'WWW-Authenticate': 'Negotiate', 'X-FEServer': 'EXCH01' }) });
+}
+
 function sharepointResponse() {
   const body = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Sign In</title></head><body><form method="post" action="/_layouts/15/Authenticate.aspx" id="aspnetForm"><input type="hidden" name="__VIEWSTATE" value=""><label for="user">User name</label><input type="text" id="user" name="user"><label for="pass">Password</label><input type="password" id="pass" name="pass"><input type="submit" value="Sign in"></form></body></html>`;
   return new Response(body, {
@@ -2609,7 +2724,9 @@ function buildHarvestedTrapDoc(request, cf, trap, status, now = Date.now()) {
     malware_family: `harvested-trap:${trap.cve}`,
     confidence: HARVESTED_TRAP_CONFIDENCE,
     country: cf.country || '',
-    description: `Edge harvested-path trap: one probe of ${trap.path} (public PoC path for ${trap.cve}, CISA KEV), ` +
+    description: (trap.listGeneratedAt === 'private'
+      ? `Edge private canary look: one request to a private ${trap.cve}-related decoy, no exploit marker, no form submitted, ` 
+      : `Edge harvested-path trap: one probe of ${trap.path} (public PoC path for ${trap.cve}, CISA KEV), `) +
       `answered ${status}. A single probe can be induced; recorded below every blocking and publishing floor. ` +
       `ASN: AS${cf.asn || '?'} ${String(cf.asOrganization || '?').slice(0, 80)}. UA: ${ua.substring(0, 100)}. Method: ${request.method}.`,
     timestamp: new Date(now).toISOString(),
@@ -2646,6 +2763,10 @@ function honeypotResponse(request, cf, canary) {
   if (canary.fake === 'checkpoint') return checkpointResponse(new URL(request.url).pathname.toLowerCase());
   if (canary.fake === 'peoplesoft') return peoplesoftResponse();
   if (canary.fake === 'sharepoint') return sharepointResponse();
+  if (canary.fake === 'owa') return owaResponse();
+  if (canary.fake === 'adfs') return adfsResponse();
+  if (canary.fake === 'ms_401') return ms401Response();
+  if (canary.private && canary.fake === 'none') return new Response('', { status: 404, headers: msHeaders({}) });
   if (canary.fake === 'ivanti') return ivantiResponse();
   if (canary.fake === 'cisco') return ciscoResponse(canary.product);
   if (canary.fake === 'silenttrain') return silentTrainResponse(canary.product, new URL(request.url).pathname.toLowerCase());
@@ -2696,7 +2817,8 @@ async function indexHoneypotHit(env, request, cf, canary, tell = {}) {
     malware_family: canary.type,
     confidence: 95,
     country: cf.country || '',
-    description: `Edge honeypot trap: ${canary.type} probe on ${request.url}. ` +
+    // A PRIVATE canary's path never leaves the Worker (2.41.0): it would publish the list through the feed.
+    description: `Edge honeypot trap: ${canary.type} probe on ${canary.private ? `${(() => { try { return new URL(request.url).hostname; } catch { return ''; } })()} (private canary${canary.earned ? `, earned: ${canary.earned}` : ''})` : request.url}. ` +
       `ASN: AS${cf.asn || '?'} ${cf.asOrganization || '?'}. ` +
       `UA: ${(request.headers.get('user-agent') || '').substring(0, 100)}. ` +
       `Method: ${request.method}. City: ${cf.city || '?'}, ${cf.region || '?'}.`,
@@ -2704,8 +2826,9 @@ async function indexHoneypotHit(env, request, cf, canary, tell = {}) {
     name: `Honeypot: ${canary.type}`,
     tags: ['honeypot', 'edge-shield', 'scanner', canary.type, 'auto-indexed',
       ...(canary.product ? [canary.product] : []), ...(canary.tool ? [canary.tool] : [])],
-    references: [request.url],
+    references: canary.private ? [] : [request.url],
     honeypot_meta: {
+      ...(canary.private ? { private_canary: true, ...(canary.earned ? { earned: canary.earned } : {}), ...(canary.cve ? { cve: canary.cve } : {}) } : {}),
       ...(canary.product ? { product: canary.product } : {}),
       // Which of the four PHP2Shell boundary signatures matched (shellflow, nuclei-template,
       // neo-scanner, active-rce-operator) — set only by getPhp2ShellBoundaryCanary. Kept
@@ -2728,7 +2851,7 @@ async function indexHoneypotHit(env, request, cf, canary, tell = {}) {
       // A default-credential Basic header (admin:admin, seen in the SMA1000 CouchDB SSRF probes)
       // is recorded as a boolean only; the credential itself is never stored.
       ...(/^[Bb]asic\s+YWRtaW46YWRtaW4=?$/.test(request.headers.get('authorization') || '') ? { default_creds: true } : {}),
-      path: new URL(request.url).pathname,
+      path: canary.private ? `[private:${canary.type}]` : new URL(request.url).pathname,
       method: request.method,
       ua: request.headers.get('user-agent') || '',
       asn: cf.asn,
@@ -3369,7 +3492,8 @@ async function handleFetch(request, env, ctx, obs) {
     // like every other canary here — a verified crawler cannot carry attacker tooling anyway,
     // but the exemption stays consistent rather than special-cased per canary type.
     const canary = (honeypotsEnabled && !verifiedCrawler)
-      ? (getCanary(path) || getPhp2ShellBoundaryCanary(request) ||
+      ? ((applianceCanariesEnabled(env, hostname) ? getPrivateCanary(env, path, reqUrl.search, hostname) : null) ||
+         getCanary(path) || getPhp2ShellBoundaryCanary(request) ||
          (applianceCanariesEnabled(env, hostname)
            ? (getApplianceCanary(path) || getVbulletinRoutestringCanary(reqUrl.search)) : null) ||
          (webshellHuntCanariesEnabled(env, hostname) ? getWebshellHuntCanary(path) : null))
@@ -3459,6 +3583,7 @@ async function handleFetch(request, env, ctx, obs) {
     // `canary` was resolved above LAYER 1 so the blocking layers could stand aside for a
     // trapped path; it is answered only here, which is what keeps the secret-file probe
     // handler ahead of it — /vpn/%2eenv still counts as a config probe, never a decoy.
+    let privateEarned = null; // set once, for a private canary (EARN THE BAN)
     if (canary) {
       obs.edgeDecoy = true; // a decoy 200 is still "no real content" for harvested-path observation
       // What they SENT, not just which door they tried (2.22.0). Markers run over path AND
@@ -3487,13 +3612,26 @@ async function handleFetch(request, env, ctx, obs) {
       // CVE-2026-109618 sees a canary that can fire at all, instead of "no canary for this
       // product = cannot appear here." That is the fix. Publishing it to the feed was never
       // required to deliver it.
+      // EARN THE BAN (2.41.0): decided once, before the branch, for a private canary only.
+      const privateInduced = canary.private ? trapLooksInduced(request, cf) : false;
+      privateEarned = canary.private ? privateCanaryEarned(request, ip, canary, privateInduced) : null;
+      const hit = privateEarned ? Object.assign({}, canary, { earned: privateEarned }) : canary;
       if (canary.type === 'php2shell_boundary') {
         console.log(JSON.stringify({ shield: 'php2shell-boundary-hit', tool: canary.tool,
           path, asn: cf.asn, colo: cf.colo, ...tell }));
+      } else if (canary.private && !privateEarned) {
+        // A LOOK at a private canary: no ban, no feed record (see EARN THE BAN). Counted, and filed in
+        // the unpromoted trap store when the entry names a CVE.
+        console.log(JSON.stringify({ shield: 'private-canary-look', type: canary.type, induced: privateInduced,
+          asn: cf.asn, colo: cf.colo, ...(tell.body_fields ? { body_fields: tell.body_fields } : {}) }));
+        if (canary.cve && !privateInduced && isPlainIp(ip)) {
+          ctx.waitUntil(indexHarvestedTrapHit(env, request, cf,
+            { ip, cve: canary.cve, path: `[private:${canary.type}]`, listGeneratedAt: 'private' }, 200).catch(() => {}));
+        }
       } else {
         // Index the attacker's fingerprint into the STIX feed (non-blocking)
-        const fastBlock = canaryFastBlockEligible(env, request, cf, ip, canary, verifiedCrawler);
-        ctx.waitUntil(indexHoneypotHit(env, request, cf, canary, tell)
+        const fastBlock = canaryFastBlockEligible(env, request, cf, ip, hit, verifiedCrawler);
+        ctx.waitUntil(indexHoneypotHit(env, request, cf, hit, tell)
           .then((verdict) => (fastBlock ? recordCanaryBlock(env, ip, verdict) : false))
           .catch(() => false));
       }

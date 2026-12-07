@@ -72,6 +72,11 @@ const TOO_GENERIC_TO_TRAP = new Map([
               'always-on CANARY_PATHS set, so trapping /login/ would answer a decoy on a ' +
               'real login route for every customer running honeypots. Losing the ' +
               'follow-through on one decoy costs us less than breaking a customer sign-in.'],
+  ['/owa/auth.owa', 'The OWA decoy (2.41.0) is served only by a PRIVATE canary, and its door is ' +
+              'trapped in the same private list (PRIVATE_CANARIES secret), never in this public ' +
+              'file: trapping it here would publish where the decoy lives. A POST to a private ' +
+              'canary earns the ban (test-private-canaries.mjs). The real list must carry this ' +
+              'door; the deploy checklist reads it back with a live POST probe.'],
 ]);
 
 test('THE INVARIANT: every advertised form action is itself a canary path', () => {

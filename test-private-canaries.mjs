@@ -113,5 +113,16 @@ check('honeypot_meta.path is redacted for a private canary', /path: canary\.priv
 check('no private list file in the repo', existsSync(new URL('./private-canaries.json', import.meta.url)), false);
 check('.gitignore keeps a local list out', readFileSync(new URL('./.gitignore', import.meta.url), 'utf8').includes('private-canaries'), true);
 
+// Security review of 2.41.0 (three findings), pinned on the shipped source.
+const dispatch = slice('const resolvedCanary =', 'const canary = privateWatch');
+check('#3 public canaries match first; private is the last resort',
+  dispatch.indexOf('getCanary(path)') < dispatch.indexOf('getPrivateCanary(') && dispatch.indexOf('getApplianceCanary(path)') < dispatch.indexOf('getPrivateCanary('), true);
+check("#1 a no-decoy private entry is watched, not answered (no made-up 404)",
+  /privateWatch = resolvedCanary && resolvedCanary\.private && resolvedCanary\.fake === 'none'/.test(src) &&
+  !/canary\.private && canary\.fake === 'none'\) return new Response/.test(src), true);
+const handler = slice('function handlePrivateCanary', '\n}\n');
+check('#2 an induced exploit-shaped hit is kept below the floor, not dropped', /\(!induced \|\| canary\.exploit_path\)/.test(handler), true);
+check('#2 an induced request still never earns a ban', privateCanaryEarned(req('GET'), '198.51.100.30', pick(env, OWN, '/zz-x/run'), true, t0), null);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

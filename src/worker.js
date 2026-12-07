@@ -1446,6 +1446,31 @@ function privateCanaryEarned(request, ip, canary, induced, now = Date.now()) {
   return r.entries.size >= 2 ? 'walked' : null;
 }
 
+// One place that acts on a private canary hit (2.41.1), used by the decoy path (LAYER 3) and by the
+// pass-through path (fake 'none', resolved above LAYER 1). Earned: index at the canary floor and
+// fast-block, like a public canary. Not earned: count it. Review 2.41.0 #2: an induced request never
+// earns a ban (a victim's browser can be made to send it), but an induced EXPLOIT-shaped one is still
+// kept in the unpromoted trap store instead of being dropped.
+function handlePrivateCanary(env, request, cf, ctx, ip, canary, tell, verifiedCrawler) {
+  const induced = trapLooksInduced(request, cf);
+  const earned = privateCanaryEarned(request, ip, canary, induced);
+  if (earned) {
+    const hit = Object.assign({}, canary, { earned });
+    const fastBlock = canaryFastBlockEligible(env, request, cf, ip, hit, verifiedCrawler);
+    ctx.waitUntil(indexHoneypotHit(env, request, cf, hit, tell)
+      .then((verdict) => (fastBlock ? recordCanaryBlock(env, ip, verdict) : false))
+      .catch(() => false));
+    return earned;
+  }
+  console.log(JSON.stringify({ shield: 'private-canary-look', type: canary.type, induced, exploit: !!canary.exploit_path,
+    asn: cf.asn, colo: cf.colo, ...(tell && tell.body_fields ? { body_fields: tell.body_fields } : {}) }));
+  if (canary.cve && isPlainIp(ip) && (!induced || canary.exploit_path)) {
+    ctx.waitUntil(indexHarvestedTrapHit(env, request, cf,
+      { ip, cve: canary.cve, path: `[private:${canary.type}]`, listGeneratedAt: 'private' }, 200).catch(() => {}));
+  }
+  return null;
+}
+
 // ================================================================
 // APPLIANCE CANARIES — Fortinet FortiGate / FortiOS (2026-10-06)
 // ================================================================
@@ -2766,7 +2791,6 @@ function honeypotResponse(request, cf, canary) {
   if (canary.fake === 'owa') return owaResponse();
   if (canary.fake === 'adfs') return adfsResponse();
   if (canary.fake === 'ms_401') return ms401Response();
-  if (canary.private && canary.fake === 'none') return new Response('', { status: 404, headers: msHeaders({}) });
   if (canary.fake === 'ivanti') return ivantiResponse();
   if (canary.fake === 'cisco') return ciscoResponse(canary.product);
   if (canary.fake === 'silenttrain') return silentTrainResponse(canary.product, new URL(request.url).pathname.toLowerCase());
@@ -3491,13 +3515,24 @@ async function handleFetch(request, env, ctx, obs) {
     // (see the comment above its definition). It still respects honeypotsEnabled/verifiedCrawler
     // like every other canary here — a verified crawler cannot carry attacker tooling anyway,
     // but the exemption stays consistent rather than special-cased per canary type.
-    const canary = (honeypotsEnabled && !verifiedCrawler)
-      ? ((applianceCanariesEnabled(env, hostname) ? getPrivateCanary(env, path, reqUrl.search, hostname) : null) ||
-         getCanary(path) || getPhp2ShellBoundaryCanary(request) ||
+    // Private canaries (2.41.0) are checked LAST (review 2.41.0 #3): a public canary always bans, so
+    // a private entry must never shadow one (/owa/.env is still a config probe).
+    const resolvedCanary = (honeypotsEnabled && !verifiedCrawler)
+      ? (getCanary(path) || getPhp2ShellBoundaryCanary(request) ||
          (applianceCanariesEnabled(env, hostname)
            ? (getApplianceCanary(path) || getVbulletinRoutestringCanary(reqUrl.search)) : null) ||
-         (webshellHuntCanariesEnabled(env, hostname) ? getWebshellHuntCanary(path) : null))
+         (webshellHuntCanariesEnabled(env, hostname) ? getWebshellHuntCanary(path) : null) ||
+         (applianceCanariesEnabled(env, hostname) ? getPrivateCanary(env, path, reqUrl.search, hostname) : null))
       : null;
+    // A private entry with no decoy (fake 'none') answers EXACTLY as the site would (review 2.41.0 #1:
+    // a made-up 404 is a fingerprint). It is watched, not answered: the blocking layers do NOT stand
+    // aside for it and the request continues to the origin. An earned hit still indexes and fast-blocks.
+    const privateWatch = resolvedCanary && resolvedCanary.private && resolvedCanary.fake === 'none' ? resolvedCanary : null;
+    const canary = privateWatch ? null : resolvedCanary;
+    if (privateWatch) {
+      const ut = urlTells(path, reqUrl.search);
+      handlePrivateCanary(env, request, cf, ctx, ip, privateWatch, ut.length ? { url_tells: ut } : {}, verifiedCrawler);
+    }
 
     // ============================================================
     // LAYER 1: Scanner detection — return 418 I'm a Teapot
@@ -3583,7 +3618,6 @@ async function handleFetch(request, env, ctx, obs) {
     // `canary` was resolved above LAYER 1 so the blocking layers could stand aside for a
     // trapped path; it is answered only here, which is what keeps the secret-file probe
     // handler ahead of it — /vpn/%2eenv still counts as a config probe, never a decoy.
-    let privateEarned = null; // set once, for a private canary (EARN THE BAN)
     if (canary) {
       obs.edgeDecoy = true; // a decoy 200 is still "no real content" for harvested-path observation
       // What they SENT, not just which door they tried (2.22.0). Markers run over path AND
@@ -3612,26 +3646,15 @@ async function handleFetch(request, env, ctx, obs) {
       // CVE-2026-109618 sees a canary that can fire at all, instead of "no canary for this
       // product = cannot appear here." That is the fix. Publishing it to the feed was never
       // required to deliver it.
-      // EARN THE BAN (2.41.0): decided once, before the branch, for a private canary only.
-      const privateInduced = canary.private ? trapLooksInduced(request, cf) : false;
-      privateEarned = canary.private ? privateCanaryEarned(request, ip, canary, privateInduced) : null;
-      const hit = privateEarned ? Object.assign({}, canary, { earned: privateEarned }) : canary;
       if (canary.type === 'php2shell_boundary') {
         console.log(JSON.stringify({ shield: 'php2shell-boundary-hit', tool: canary.tool,
           path, asn: cf.asn, colo: cf.colo, ...tell }));
-      } else if (canary.private && !privateEarned) {
-        // A LOOK at a private canary: no ban, no feed record (see EARN THE BAN). Counted, and filed in
-        // the unpromoted trap store when the entry names a CVE.
-        console.log(JSON.stringify({ shield: 'private-canary-look', type: canary.type, induced: privateInduced,
-          asn: cf.asn, colo: cf.colo, ...(tell.body_fields ? { body_fields: tell.body_fields } : {}) }));
-        if (canary.cve && !privateInduced && isPlainIp(ip)) {
-          ctx.waitUntil(indexHarvestedTrapHit(env, request, cf,
-            { ip, cve: canary.cve, path: `[private:${canary.type}]`, listGeneratedAt: 'private' }, 200).catch(() => {}));
-        }
+      } else if (canary.private) {
+        handlePrivateCanary(env, request, cf, ctx, ip, canary, tell, verifiedCrawler);
       } else {
         // Index the attacker's fingerprint into the STIX feed (non-blocking)
-        const fastBlock = canaryFastBlockEligible(env, request, cf, ip, hit, verifiedCrawler);
-        ctx.waitUntil(indexHoneypotHit(env, request, cf, hit, tell)
+        const fastBlock = canaryFastBlockEligible(env, request, cf, ip, canary, verifiedCrawler);
+        ctx.waitUntil(indexHoneypotHit(env, request, cf, canary, tell)
           .then((verdict) => (fastBlock ? recordCanaryBlock(env, ip, verdict) : false))
           .catch(() => false));
       }

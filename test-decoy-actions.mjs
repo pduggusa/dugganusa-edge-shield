@@ -112,7 +112,7 @@ test('GlobalProtect sibling door is a canary too', () => {
 const at = needle => { const i = src.indexOf(needle); if (i < 0) throw new Error(`not found: ${needle}`); return i; };
 
 test('canary is resolved BEFORE the scanner-418 layer', () => {
-  const resolvedAt = at('const canary = (honeypotsEnabled && !verifiedCrawler)');
+  const resolvedAt = at('const canary = privateWatch ? null : resolvedCanary'); // 2.41.1: resolvedCanary, then the private watch split
   const scannerAt = at('LAYER 1: Scanner detection');
   if (resolvedAt > scannerAt) throw new Error('canary is resolved after LAYER 1; a scanner on a trapped path will be 418d before the decoy runs');
 });

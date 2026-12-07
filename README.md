@@ -102,12 +102,18 @@ git clone https://github.com/pduggusa/dugganusa-edge-shield.git
 cd dugganusa-edge-shield
 cp wrangler.example.toml wrangler.local.toml  # set your routes + [vars]
 npx wrangler secret put DUGGANUSA_API_KEY -c wrangler.local.toml   # Free: analytics.dugganusa.com/stix/register
+npx wrangler kv namespace create FEED_STORE   # recommended: paste the id into wrangler.local.toml and uncomment [triggers] (see below)
 npx wrangler deploy --dry-run -c wrangler.local.toml
 npx wrangler deploy -c wrangler.local.toml
 scripts/verify.sh --product www.yourdomain.com --mode observe
 ```
 
 `wrangler.toml` is DugganUSA's own deployment. Don't deploy it; use your `wrangler.local.toml` (gitignored).
+
+**Bind `FEED_STORE` (recommended, free).** Without it, every Cloudflare data center that runs the
+shield pulls its own copy of the feed. On a busy site that is about 100 pulls an hour per file, and a
+Free key allows 24 a day per file, so the list stops refreshing within the first hour. With the KV
+namespace and the hourly cron from `wrangler.example.toml`, your whole deployment pulls once an hour.
 
 **That's it.** Your site is protected by the DugganUSA feed — plus behavioral blocking, which is the half a list cannot do.
 

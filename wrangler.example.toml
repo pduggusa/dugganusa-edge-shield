@@ -37,6 +37,20 @@ routes = [
   # { pattern = "PRODUCT_HOST_2/*", zone_name = "YOUR_ZONE" },
 ]
 
+# RECOMMENDED (2.40.0, free on every Cloudflare plan): one feed pull per hour for your whole
+# deployment. Without it, each Cloudflare data center that runs the shield pulls its own copy of
+# ips.csv and domains.csv, and a busy site in ~100 data centers uses a Free key's 24-a-day-per-file
+# allowance within the first hour; after that new isolates start with an EMPTY list. With it, the
+# cron below pulls both files once an hour (24 a day) and every data center reads the stored copy.
+# A missing or stale (3h) copy falls back to the direct pull, so a stalled cron never empties the list.
+#   npx wrangler kv namespace create FEED_STORE
+# [triggers]
+# crons = ["7 * * * *"]
+#
+# [[kv_namespaces]]
+# binding = "FEED_STORE"
+# id = "<namespace id from: npx wrangler kv namespace create FEED_STORE>"
+
 [observability]
 enabled = true
 

@@ -185,6 +185,15 @@ routes = [
   { pattern = "security.dugganusa.com/.amazonq*", zone_name = "dugganusa.com" },
 ]
 
+# 2.40.0: ONE origin feed pull per hour instead of one per data center. The cron fills
+# FEED_STORE; every data center reads it (via its own Cache API, so KV reads stay ~29K/day).
+[triggers]
+crons = ["7 * * * *"]
+
+[[kv_namespaces]]
+binding = "FEED_STORE"
+id = "e2099d195efc4a46a337688ab6de0e25"
+
 [observability]
 enabled = true
 

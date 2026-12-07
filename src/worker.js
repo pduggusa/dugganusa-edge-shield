@@ -569,6 +569,92 @@ async function cachedFeedFetch(url, name, headers, qs) {
   return fresh();
 }
 
+// ONE origin pull per HOUR, not per data center (2.40.0). The data-center cache above still let
+// every data center pull its own copy: ~100 active data centers x 1 pair/hour = ~2,400 pulls a day
+// per file, measured 2026-12-07 at ~115/hour on our own key. A Free key's allowance is 24 a day per
+// file, so a public deployment ran out in its first hour and every new isolate then started on an
+// EMPTY list. With a KV namespace bound as FEED_STORE, the cron trigger pulls both files once an
+// hour (24/day/file, inside every tier's allowance) and every data center reads the stored copy.
+// OPTIONAL: no binding = the old path, unchanged. A missing, partial or stale entry (older than
+// FEED_STORE_MAX_AGE_MS) also falls back to the old path, so a stalled cron degrades to more pulls,
+// never to an empty or ancient list. Fallback reads never WRITE the store (KV Free = 1,000 writes a
+// day; the cron's 48 a day leave room, a write per data-center miss would not).
+const FEED_STORE_MAX_AGE_MS = 3 * 3600 * 1000;
+const FEED_STORE_CACHE_TTL = 300; // seconds a data center may reuse a KV read
+const feedStore = (env) => (env && env.FEED_STORE && typeof env.FEED_STORE.getWithMetadata === 'function' ? env.FEED_STORE : null);
+const feedStoreKey = (name, qs) => `feed:${name}?${qs}`;
+const feedQs = (cfg) => `days=${cfg.iocFeedDays}&min_confidence=${cfg.iocMinConfidence}`;
+
+// Read both files from the store. Returns { ips, domains } Responses only when BOTH are present
+// and fresh; otherwise null (the caller falls back). Never throws.
+// KV Free allows 100,000 reads a day and every isolate refreshes every IOC_REFRESH_MINUTES, so a
+// KV read per isolate refresh could pass it. Each data center keeps the stored copy in its own
+// Cache API for FEED_EDGE_CACHE_TTL (free) and reads KV only on a local miss: ~100 data centers
+// x 6/hour x 2 keys = ~29K reads a day. fetchedAt travels in a header so staleness is judged on
+// the ORIGINAL pull time, never the local copy's age.
+const feedStoreCacheKey = (name, qs) => new Request(`https://edge-shield-feed-store.invalid/${name}?${qs}`);
+async function readStoredFile(kv, name, qs) {
+  let cache = null;
+  try {
+    cache = caches.default;
+    const hit = await cache.match(feedStoreCacheKey(name, qs));
+    if (hit) return { value: await hit.text(), fetchedAt: Number(hit.headers.get('x-fetched-at')) };
+  } catch (e) { cache = null; }
+  const e = await kv.getWithMetadata(feedStoreKey(name, qs), { type: 'text', cacheTtl: FEED_STORE_CACHE_TTL });
+  if (!e || typeof e.value !== 'string' || !e.metadata) return null;
+  const fetchedAt = Number(e.metadata.fetchedAt);
+  if (cache && e.value && Number.isFinite(fetchedAt)) {
+    try {
+      await cache.put(feedStoreCacheKey(name, qs), new Response(e.value, { headers: {
+        'Content-Type': 'text/csv', 'Cache-Control': `max-age=${FEED_EDGE_CACHE_TTL}`, 'x-fetched-at': String(fetchedAt) } }));
+    } catch (_) { /* uncached is still correct */ }
+  }
+  return { value: e.value, fetchedAt };
+}
+async function readFeedStore(env, qs, now = Date.now()) {
+  const kv = feedStore(env);
+  if (!kv) return null;
+  try {
+    const [ips, domains] = await Promise.all(['ips', 'domains'].map((n) => readStoredFile(kv, n, qs)));
+    const fresh = (e) => e && typeof e.value === 'string' && e.value.length > 0 &&
+      Number.isFinite(e.fetchedAt) && e.fetchedAt > 0 && now - e.fetchedAt < FEED_STORE_MAX_AGE_MS;
+    if (!fresh(ips) || !fresh(domains)) return null;
+    const res = (body) => new Response(body, { status: 200, headers: { 'Content-Type': 'text/csv' } });
+    return { ips: res(ips.value), domains: res(domains.value), fetchedAt: Math.min(ips.fetchedAt, domains.fetchedAt) };
+  } catch (e) {
+    return null;
+  }
+}
+
+// The cron trigger's job: pull both files from the origin ONCE and store them. Writes only when
+// BOTH pulls succeed and look like the feed (a header row), so a 401/429 or an error page never
+// replaces a good stored list. Returns a summary for the log.
+async function fillFeedStore(env, cfg = getConfig(env), now = Date.now()) {
+  const kv = feedStore(env);
+  if (!kv) return { stored: false, reason: 'no FEED_STORE binding' };
+  if (!env.DUGGANUSA_API_KEY) return { stored: false, reason: 'no DUGGANUSA_API_KEY' };
+  const qs = feedQs(cfg);
+  const auth = { 'Authorization': `Bearer ${env.DUGGANUSA_API_KEY}`, 'User-Agent': SHIELD_UA };
+  try {
+    const [ipsRes, domainsRes] = await Promise.all([
+      fetch(`${DUGGANUSA_API}/stix-feed/ips.csv?${qs}`, { headers: ownApiHeaders(env, auth) }),
+      fetch(`${DUGGANUSA_API}/stix-feed/domains.csv?${qs}`, { headers: ownApiHeaders(env, auth) }),
+    ]);
+    if (!ipsRes.ok || !domainsRes.ok) return { stored: false, reason: `origin ips ${ipsRes.status}, domains ${domainsRes.status}` };
+    const [ips, domains] = await Promise.all([ipsRes.text(), domainsRes.text()]);
+    const looksLike = (t, head) => t.split('\n').some((l) => l.startsWith(head));
+    if (!looksLike(ips, 'ip,') || !looksLike(domains, 'domain,')) return { stored: false, reason: 'origin answer is not the feed' };
+    const metadata = { fetchedAt: now };
+    await Promise.all([
+      kv.put(feedStoreKey('ips', qs), ips, { metadata }),
+      kv.put(feedStoreKey('domains', qs), domains, { metadata }),
+    ]);
+    return { stored: true, ips_bytes: ips.length, domains_bytes: domains.length, qs };
+  } catch (e) {
+    return { stored: false, reason: `error: ${e.message}` };
+  }
+}
+
 // One refresh at a time per isolate: concurrent requests each kicked off their own.
 let refreshInFlight = null;
 function refreshIOCs(apiKey, cfg = DEFAULT_CONFIG, env = {}) {
@@ -613,11 +699,13 @@ async function doRefreshIOCs(apiKey, cfg, env = {}) {
 
   try {
     const headers = ownApiHeaders(env, { 'Authorization': `Bearer ${apiKey}`, 'User-Agent': SHIELD_UA });
-    const qs = `days=${cfg.iocFeedDays}&min_confidence=${cfg.iocMinConfidence}`;
-    const [ipsRes, domainsRes] = await Promise.all([
+    const qs = feedQs(cfg);
+    const stored = await readFeedStore(env, qs, now);
+    const [ipsRes, domainsRes] = stored ? [stored.ips, stored.domains] : await Promise.all([
       cachedFeedFetch(`${DUGGANUSA_API}/stix-feed/ips.csv?${qs}`, 'ips', headers, qs),
       cachedFeedFetch(`${DUGGANUSA_API}/stix-feed/domains.csv?${qs}`, 'domains', headers, qs)
     ]);
+    iocCache.source = stored ? 'feed-store' : 'origin';
 
     // A failed refresh used to be swallowed silently: the cache stayed EMPTY, LAYER 2
     // matched nothing, and no feed hit was ever reported. Say so in Workers Logs.
@@ -3540,6 +3628,11 @@ export default {
   // The harvested TRAP (2.36.0) is stricter than the observation: 404/410 or the edge scanner 418 ONLY (trapStatusCounts). A decoy answer (the canary
   // files its own record) and a secret-file probe (never indexed) file nothing here, and neither does any
   // response with real content. The response object is returned untouched in every case.
+  // 2.40.0: the cron trigger fills FEED_STORE once an hour (see fillFeedStore). Without the
+  // binding it logs that and does nothing.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(fillFeedStore(env).then((r) => console.log(JSON.stringify({ shield: 'feed-store', cron: event && event.cron, ...r }))));
+  },
   async fetch(request, env, ctx) {
     const obs = { pending: null, key: '', edgeDecoy: false, trap: null, secretProbe: false, scanner418: false };
     const res = await handleFetch(request, env, ctx, obs);

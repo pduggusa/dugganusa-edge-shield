@@ -2,6 +2,23 @@
 
 All notable changes to DugganUSA Edge Shield are documented here.
 
+## 2.40.0 — 2026-12-07
+
+- **One feed pull per hour for the whole deployment, not one per data center.** 2.12's data-center
+  cache stopped each isolate pulling its own copy, but every Cloudflare data center still pulled its
+  own: measured on our deployment at about 115 pulls an hour per file, roughly 2,400 a day. A Free key
+  allows 24 a day per file, so a public deployment on a busy site ran out in its first hour, and after
+  that every new isolate started on an EMPTY list and blocked nothing from the feed (the Worker logged
+  `IOC refresh FAILED`; nobody else would see it).
+- **How:** bind a KV namespace as `FEED_STORE` and add the hourly cron trigger (both in
+  `wrangler.example.toml`). The cron pulls `ips.csv` and `domains.csv` once and stores them; every data
+  center reads the stored copy, through its own Cache API for 10 minutes, so KV reads stay near 29,000 a
+  day and writes at 48, inside Cloudflare's free KV limits.
+- **Fails safe:** no binding = the old behaviour, unchanged. A missing, half-written or stale (over 3h)
+  stored copy, or a KV error, falls back to the direct pull. The cron writes only when BOTH files come
+  back as the feed, so a 401, a 429 or an error page never replaces a good list. Reads never write.
+- **Recommended for every deployment.** KV and cron triggers are on Cloudflare's free plan.
+
 ## 2.39.0 — 2026-12-04
 
 - **Cold isolates no longer start on an empty list.** The feed refresh runs in the background, so a

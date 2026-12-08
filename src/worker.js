@@ -4095,19 +4095,32 @@ const TRUST_REDIRECTS = {
   '/pricing': 'https://analytics.dugganusa.com/pricing',
   '/research': '/blog'   // nav label 'Research' = the www blog (2026-10-16)
 };
+// 2.43.0 (2026-12-08): the ONE footer for www. The Wix footer is emptied in the editor; this carries
+// legal name, registered town, contact, privacy, accessibility, terms, socials and the Microsoft lane.
+// The Wix footer is hidden here (not deleted in the editor): one change, one rollback.
+const TRUST_A = 'style="color:#4f46e5;text-decoration:none"';
 const TRUST_FOOTER_HTML =
+  '<style id="dg-trust-css">#SITE_FOOTER{display:none!important}</style>' +
   '<footer id="dg-trust" style="clear:both;position:relative;z-index:6;background:#f3f4f8;color:#444c63;' +
-  'font:13px/1.7 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;' +
-  'text-align:center;padding:18px 16px;border-top:1px solid #e3e6ee">' +
-  '<span>&copy; 2026 DugganUSA LLC, a Minnesota limited liability company &middot; Minnetrista, Minnesota, USA ' +
-  '&middot; D-U-N-S 14-363-3562</span><br>' +
-  '<a style="color:#4f46e5" href="/about">About</a> &middot; ' +
-  '<a style="color:#4f46e5" href="mailto:help@dugganusa.com">Contact: help@dugganusa.com</a> &middot; ' +
-  '<a style="color:#4f46e5" href="/post/dugganusa-privacy-policy">Privacy</a> &middot; ' +
-  '<a style="color:#4f46e5" href="https://analytics.dugganusa.com/terms">Terms</a> &middot; ' +
-  '<a style="color:#4f46e5" href="https://analytics.dugganusa.com/pricing">Pricing</a> &middot; ' +
-  '<a style="color:#4f46e5" href="https://www.linkedin.com/company/dugganusa-llc" rel="noopener">LinkedIn</a> &middot; ' +
-  '<a style="color:#4f46e5" href="https://github.com/pduggusa" rel="noopener">GitHub</a>' +
+  'font:13px/1.8 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;' +
+  'text-align:center;padding:26px 16px 22px;border-top:1px solid #e3e6ee">' +
+  '<div style="font-weight:600;color:#0d1020">Microsoft partner &middot; ' +
+  '<a ' + TRUST_A + ' href="https://marketplace.microsoft.com/en-us/product/dugganusa.dugganusa-threat-intel" rel="noopener">Available on Microsoft Marketplace</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="/dusa-for-defender">DUSA for Defender</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="/dusa-for-sentinel">Sentinel</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="/dusa-for-purview">Purview</a></div>' +
+  '<div><a ' + TRUST_A + ' href="/about">About</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="mailto:help@dugganusa.com">Contact: help@dugganusa.com</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="/post/dugganusa-privacy-policy">Privacy</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="/blank-1">Accessibility</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="https://analytics.dugganusa.com/terms">Terms</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="https://analytics.dugganusa.com/pricing">Pricing</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="https://www.linkedin.com/company/dugganusa-llc" rel="noopener">LinkedIn</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="https://bsky.app/profile/hakksaww.bsky.social" rel="noopener">Bluesky</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="https://github.com/pduggusa" rel="noopener">GitHub</a></div>' +
+  '<div>&copy; 2026 DugganUSA LLC, a Minnesota limited liability company &middot; Minnetrista, Minnesota, USA ' +
+  '&middot; D-U-N-S 14-363-3562</div>' +
+  '<div style="margin-top:6px;color:#5b6478">Her name is Renee Nicole Good.</div>' +
   '</footer>';
 
 class TrustFooter {

@@ -2,6 +2,13 @@
 
 All notable changes to DugganUSA Edge Shield are documented here.
 
+## 2.43.0 — 2026-12-08
+
+- **One footer on www.** The trust footer the Worker appends now carries everything the Wix footer
+  did (accessibility, Bluesky, the Renee Nicole Good line) plus the Microsoft lane (partner,
+  Marketplace, DUSA for Defender, Sentinel, Purview). The Worker hides the Wix footer (`#SITE_FOOTER`), so a
+  page no longer ends in two footers that disagreed on the town (Minneapolis vs Minnetrista).
+
 ## 2.40.0 — 2026-12-07
 
 - **One feed pull per hour for the whole deployment, not one per data center.** 2.12's data-center

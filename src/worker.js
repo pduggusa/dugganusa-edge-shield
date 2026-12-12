@@ -3106,6 +3106,20 @@ function canaryBlockedResponse(ip, request, env, rayId) {
 }
 // END CANARY FAST BLOCK
 
+// OPERATOR EXTENSION POINT (2.44.0). src/ext.js is a no-op in this build. Loaded once per isolate; the
+// bundler inlines it. If it cannot be loaded (some test harnesses evaluate this file on its own), the
+// inline no-op below stands in, so behaviour is identical to having no extension at all.
+const EXT_NOOP = Object.freeze({ wantsPath: () => false, route: async () => null, respond: () => null,
+  observe() {}, tellExtra: () => null, onCanaryIndexed() {}, decorateDecoy() {} });
+let extLoaded = null;
+async function loadExt() {
+  if (!extLoaded) { try { extLoaded = await import('./ext.js'); } catch { extLoaded = EXT_NOOP; } }
+  return extLoaded;
+}
+// Shared helpers handed to the extension, which imports nothing itself.
+const EXT_HELPERS = { boundedSet, isProtectedIp, canaryBlocked, canonicalIp, cfVerifiedBot, trapLooksInduced,
+  sourceNet, isSecretShapedPath, canaryKv };
+
 // ================================================================
 // FEED-EFFICACY REPORTING — close the liveness loop
 // ================================================================
@@ -3320,6 +3334,7 @@ async function handleFetch(request, env, ctx, obs) {
     const reqUrl = new URL(request.url);
     const hostname = reqUrl.hostname.toLowerCase();
     const rayId = request.headers.get('cf-ray');
+    const ext = await loadExt();
 
     // ============================================================
     // LAYER -2: SENSOR hosts — never shielded, not even partly
@@ -3532,13 +3547,21 @@ async function handleFetch(request, env, ctx, obs) {
     // but the exemption stays consistent rather than special-cased per canary type.
     // Private canaries (2.41.0) are checked LAST (review 2.41.0 #3): a public canary always bans, so
     // a private entry must never shadow one (/owa/.env is still a config probe).
-    const resolvedCanary = (honeypotsEnabled && !verifiedCrawler)
+    // Operator extension point (src/ext.js; no-op in this build): may claim a path, riding the canary
+    // stand-aside below. Only asked when it says the path is its own, so other traffic pays nothing.
+    let extCanary = null;
+    try {
+      if (honeypotsEnabled && !verifiedCrawler && !cfVerifiedBot(cf) && ip && ext.wantsPath(path, env)) {
+        extCanary = await ext.route({ env, ip, ctx, path, h: EXT_HELPERS });
+      }
+    } catch { extCanary = null; }
+    const resolvedCanary = extCanary || ((honeypotsEnabled && !verifiedCrawler)
       ? (getCanary(path) || getPhp2ShellBoundaryCanary(request) ||
          (applianceCanariesEnabled(env, hostname)
            ? (getApplianceCanary(path) || getVbulletinRoutestringCanary(reqUrl.search)) : null) ||
          (webshellHuntCanariesEnabled(env, hostname) ? getWebshellHuntCanary(path) : null) ||
          (applianceCanariesEnabled(env, hostname) ? getPrivateCanary(env, path, reqUrl.search, hostname) : null))
-      : null;
+      : null);
     // A private entry with no decoy (fake 'none') answers EXACTLY as the site would (review 2.41.0 #1:
     // a made-up 404 is a fingerprint). It is watched, not answered: the blocking layers do NOT stand
     // aside for it and the request continues to the origin. An earned hit still indexes and fast-blocks.
@@ -3554,6 +3577,9 @@ async function handleFetch(request, env, ctx, obs) {
     // origin. The origin is asked for the bare path (GET, no query, no body), so the answer is still
     // the site's own and nothing about it marks the path as special.
     const stripPayload = !!(privateWatch && privateWatch.exploit_path);
+    if (ip && !verifiedCrawler && !cfVerifiedBot(cf)) {
+      try { ext.observe({ ip, host: hostname, path, ua, canary, env, ctx, h: EXT_HELPERS }); } catch { /* an extension never breaks a request */ }
+    }
 
     // ============================================================
     // LAYER 1: Scanner detection — return 418 I'm a Teapot
@@ -3641,6 +3667,11 @@ async function handleFetch(request, env, ctx, obs) {
     // handler ahead of it — /vpn/%2eenv still counts as a config probe, never a decoy.
     if (canary) {
       obs.edgeDecoy = true; // a decoy 200 is still "no real content" for harvested-path observation
+      // An extension-claimed path is answered by the extension alone: no tell, no index, no origin request.
+      if (canary.ext) {
+        let r = null; try { r = await ext.respond({ request, env, ip }); } catch { r = null; }
+        return r || new Response('Not found', { status: 404 });
+      }
       // What they SENT, not just which door they tried (2.22.0). Markers run over path AND
       // query, and a non-GET body is read from a clone, bounded and redacted. Awaited rather
       // than fired into waitUntil, because the body must be read before the response closes;
@@ -3649,6 +3680,7 @@ async function handleFetch(request, env, ctx, obs) {
         ...(urlTells(path, new URL(request.url).search).length
           ? { url_tells: urlTells(path, new URL(request.url).search) } : {}),
         ...(await bodyTell(request, String(env.CANARY_BODY_SAMPLE ?? '').toLowerCase() === 'true') || {}),
+        ...((() => { try { return ext.tellExtra({ ip, env, h: EXT_HELPERS }); } catch { return null; } })() || {}),
       };
       // The PHP2Shell boundary canary matches a HEADER ALONE — and the four boundary strings
       // are now public (our own 2026-10-28 post named one, Zscaler's writeup names all four,
@@ -3676,11 +3708,16 @@ async function handleFetch(request, env, ctx, obs) {
         // Index the attacker's fingerprint into the STIX feed (non-blocking)
         const fastBlock = canaryFastBlockEligible(env, request, cf, ip, canary, verifiedCrawler);
         ctx.waitUntil(indexHoneypotHit(env, request, cf, canary, tell)
-          .then((verdict) => (fastBlock ? recordCanaryBlock(env, ip, verdict) : false))
+          .then((verdict) => {
+            try { ext.onCanaryIndexed({ env, request, cf, ip, canary, verifiedCrawler, verdict, h: EXT_HELPERS }); } catch { /* never blocks the fast block */ }
+            return fastBlock ? recordCanaryBlock(env, ip, verdict) : false;
+          })
           .catch(() => false));
       }
       // Return convincing fake response — waste their time
-      return honeypotResponse(request, cf, canary);
+      const decoy = honeypotResponse(request, cf, canary);
+      if (!canary.private) { try { ext.decorateDecoy({ decoy, env, request, cf, ip, canary, verifiedCrawler, h: EXT_HELPERS }); } catch { /* decoy stands as is */ } }
+      return decoy;
     }
 
     // ============================================================

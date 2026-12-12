@@ -2,6 +2,12 @@
 
 All notable changes to DugganUSA Edge Shield are documented here.
 
+## 2.44.0 — 2026-12-12
+
+- **Operator extension point.** `src/ext.js` is a no-op in this build: every hook does nothing, and the
+  Worker behaves exactly as before. Every call into it is guarded, so a missing or failing extension
+  can never break a request, a decoy or the canary fast block. Tests: `test-ext-hook.mjs`.
+
 ## 2.43.0 — 2026-12-08
 
 - **One footer on www.** The trust footer the Worker appends now carries everything the Wix footer

@@ -240,6 +240,7 @@ warning in Workers Logs. Full comments live in `wrangler.example.toml`.
 | `FEED_HIT_REPORTING` | `true` | `true` / `false` |
 | `CANARY_FAST_BLOCK` | `true` | `true` / `false`. A confirmed canary hit blocks its source for 24h (isolate + data center; all data centers with a `CANARY_BLOCKS` KV binding). Never verified crawlers/bots or `PROTECTED_IPS` (2.39.0) |
 | `PRIVATE_CANARIES` | none | **secret**, DugganUSA-only. JSON list of canaries kept out of this public repo (2.41.0); shape documented above `privateCanaryList` in `src/worker.js`. Scoped like `APPLIANCE_CANARIES`. A visitor earns the ban (exploit marker, decoy form submit, or two distinct private canaries in 10 min); a single look is only counted. Customers leave unset |
+| `PRIVATE_CANARIES_EXTRA` | none | **secret**, DugganUSA-only. Optional second list, same shape as `PRIVATE_CANARIES`, appended after it (2.44.0). Customers leave unset |
 | `PROTECTED_IPS` | none | **secret**. IPs/CIDRs (v4 and v6; a bare IPv6 address covers its /64) never fast-blocked |
 | `BLOCK_PAGE_CONTACT` | `butterbot@dugganusa.com` | a plain email address; the "Report a mistake" link on the HTML block page a browser sees (2.37.0). Anything else falls back to the default |
 | `SCHEMA_INJECT_HOSTS` | DugganUSA's hosts | comma list; `""` = none |

@@ -139,5 +139,24 @@ check('look report never sends the address, UA or path',
   !/cf-connecting-ip|user-agent'\)|pathname|\bip\b/.test(looker.replace(/'User-Agent': SHIELD_UA/, '')), true);
 check('every look is reported', /reportPrivateLook\(env, request, ctx, canary, induced\);/.test(src), true);
 
+// 2.44.0: PRIVATE_CANARIES_EXTRA, a second list in the same shape, appended after the first.
+{
+  const extra = JSON.stringify([{ p: '/', prefix: true, host: 'zz-other.dugganusa.com', type: 'test_extra_host', fake: 'owa' }]);
+  const both = { PRIVATE_CANARIES: LIST, PRIVATE_CANARIES_EXTRA: extra };
+  check('extra list: its entry traps on its host', kind(pick(both, 'zz-other.dugganusa.com', '/anything')), 'test_extra_host');
+  check('extra list: the first list still traps', kind(pick(both, OWN, '/zz-mail/login')), 'test_owa_look');
+  check('extra list alone works', kind(pick({ PRIVATE_CANARIES_EXTRA: extra }, 'zz-other.dugganusa.com', '/x')), 'test_extra_host');
+  check('extra list: a host entry does not leak to other hosts', pick(both, OWN, '/anything'), null);
+  check('malformed extra drops only itself', kind(pick({ PRIVATE_CANARIES: LIST, PRIVATE_CANARIES_EXTRA: '{bad' }, OWN, '/zz-mail/login')), 'test_owa_look');
+  check('malformed first list drops only itself', kind(pick({ PRIVATE_CANARIES: '{bad', PRIVATE_CANARIES_EXTRA: extra }, 'zz-other.dugganusa.com', '/x')), 'test_extra_host');
+  const n1 = privateCanaryList({ PRIVATE_CANARIES: LIST }).length;
+  const hit = pick(both, 'zz-other.dugganusa.com', '/x');
+  check('extra entries get their own entry index (walk counting stays distinct)', hit.entry, n1);
+  check('changing only the extra list refreshes the cache',
+    kind(pick({ PRIVATE_CANARIES: LIST, PRIVATE_CANARIES_EXTRA: '[]' }, 'zz-other.dugganusa.com', '/x')), null);
+  const big = JSON.stringify(Array.from({ length: 400 }, (_, i) => ({ p: `/zz-${i}`, type: 't' })));
+  check('combined list is still capped', privateCanaryList({ PRIVATE_CANARIES: big, PRIVATE_CANARIES_EXTRA: extra }).length, 300);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

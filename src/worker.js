@@ -1382,27 +1382,33 @@ function applianceCanariesEnabled(env, hostname) {
 const PRIVATE_FAKES = new Set(['owa', 'adfs', 'ms_401', 'sharepoint', 'none']);
 const PRIVATE_MAX = 300;
 let privateCanaryCache = { raw: undefined, list: [] };
+// PRIVATE_CANARIES_EXTRA (2.44.0): an optional second secret in the same shape, appended after the first,
+// so one part of the list can be replaced without rewriting (or re-reading) the other. A secret cannot be
+// read back once set. Each list is parsed on its own: a malformed one drops only itself.
+function parsePrivateList(raw) {
+  try { const j = raw ? JSON.parse(raw) : []; return Array.isArray(j) ? j : []; } catch { return []; }
+}
 function privateCanaryList(env) {
-  const raw = env && typeof env.PRIVATE_CANARIES === 'string' ? env.PRIVATE_CANARIES : '';
+  const str = (k) => (env && typeof env[k] === 'string' ? env[k] : '');
+  const a = str('PRIVATE_CANARIES'), b = str('PRIVATE_CANARIES_EXTRA');
+  const raw = a + '\u0000' + b;
   if (raw === privateCanaryCache.raw) return privateCanaryCache.list;
   let list = [];
   try {
-    const j = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(j)) {
-      list = j.filter(e => e && typeof e.p === 'string' && e.p.startsWith('/') && typeof e.type === 'string' && e.type)
-        .slice(0, PRIVATE_MAX)
-        .map(e => ({
-          p: e.p.toLowerCase(), prefix: e.prefix === true,
-          host: typeof e.host === 'string' && e.host ? e.host.toLowerCase() : null,
-          type: e.type.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48),
-          fake: PRIVATE_FAKES.has(e.fake) ? e.fake : 'none',
-          product: typeof e.product === 'string' ? e.product.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) : '',
-          cve: typeof e.cve === 'string' && /^CVE-\d{4}-\d{1,7}$/.test(e.cve) ? e.cve : null,
-          exploit: e.exploit === true,
-          exploitOnly: e.earn === 'exploit-only',
-          exploit_if: Array.isArray(e.exploit_if) ? e.exploit_if.filter(x => typeof x === 'string' && x).map(x => x.toLowerCase()).slice(0, 8) : [],
-        }));
-    }
+    list = parsePrivateList(a).concat(parsePrivateList(b))
+      .filter(e => e && typeof e.p === 'string' && e.p.startsWith('/') && typeof e.type === 'string' && e.type)
+      .slice(0, PRIVATE_MAX)
+      .map(e => ({
+        p: e.p.toLowerCase(), prefix: e.prefix === true,
+        host: typeof e.host === 'string' && e.host ? e.host.toLowerCase() : null,
+        type: e.type.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48),
+        fake: PRIVATE_FAKES.has(e.fake) ? e.fake : 'none',
+        product: typeof e.product === 'string' ? e.product.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) : '',
+        cve: typeof e.cve === 'string' && /^CVE-\d{4}-\d{1,7}$/.test(e.cve) ? e.cve : null,
+        exploit: e.exploit === true,
+        exploitOnly: e.earn === 'exploit-only',
+        exploit_if: Array.isArray(e.exploit_if) ? e.exploit_if.filter(x => typeof x === 'string' && x).map(x => x.toLowerCase()).slice(0, 8) : [],
+      }));
   } catch { list = []; }
   privateCanaryCache = { raw, list };
   return list;

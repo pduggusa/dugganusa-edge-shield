@@ -7,6 +7,9 @@ All notable changes to DugganUSA Edge Shield are documented here.
 - **Operator extension point.** `src/ext.js` is a no-op in this build: every hook does nothing, and the
   Worker behaves exactly as before. Every call into it is guarded, so a missing or failing extension
   can never break a request, a decoy or the canary fast block. Tests: `test-ext-hook.mjs`.
+- **`PRIVATE_CANARIES_EXTRA`** (optional secret, operator-only): a second private list in the same shape,
+  appended after `PRIVATE_CANARIES`, so part of the list can be replaced without rewriting the rest (a
+  secret cannot be read back). Each list is parsed on its own; the combined cap is unchanged.
 
 ## 2.43.0 — 2026-12-08
 

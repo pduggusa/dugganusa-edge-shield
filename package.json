@@ -1,6 +1,6 @@
 {
   "name": "dugganusa-edge-shield",
-  "version": "2.44.0",
+  "version": "2.45.0",
   "description": "Edge security Worker powered by DugganUSA threat intelligence. 653,342 distinct IOCs at the Cloudflare edge.",
   "main": "src/worker.js",
   "scripts": {

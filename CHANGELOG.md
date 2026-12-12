@@ -2,6 +2,14 @@
 
 All notable changes to DugganUSA Edge Shield are documented here.
 
+## 2.45.0 — 2026-12-12
+
+- **Retired hosts.** A host can be retired behind the Worker: `RETIRED_HOSTS_JSON` (optional secret) maps
+  its paths to the pages that replaced them (301), answers `/api/*` with 410, serves an allow-all
+  `robots.txt` so crawlers follow the moves, and sends every other path to a default. More specific routes
+  still win, so nothing that already had its own route changes. With the secret absent the Worker behaves
+  exactly as before. First use: security.dugganusa.com, retired 2026-12-12. Tests: `test-retired-hosts.mjs`.
+
 ## 2.44.0 — 2026-12-12
 
 - **Operator extension point.** `src/ext.js` is a no-op in this build: every hook does nothing, and the

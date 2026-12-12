@@ -141,10 +141,12 @@ routes = [
   { pattern = "adfs.dugganusa.com/*", zone_name = "dugganusa.com" },
   { pattern = "rdweb.dugganusa.com/*", zone_name = "dugganusa.com" },
   { pattern = "aipmsec.com/*", zone_name = "aipmsec.com" },
-  # DRONE: deliberately NO catch-all on security.dugganusa.com. The drone is a SENSOR -- it
-  # must see raw background radiation (scanners, probes, IOC-listed IPs). A shield in front
-  # of it 418s/403s exactly the traffic it exists to observe. Only the canary paths above.
-  # (A catch-all was added and rolled back 2026-10-05 for this reason.)
+  # DRONE RETIRED 2026-12-12 (preserve code, kill compute). Until then it was a SENSOR and
+  # deliberately had no catch-all (one was added and rolled back 2026-10-05). With the origin
+  # gone, the catch-all below sends people to the pages that replaced the drone's, via
+  # RETIRED_HOSTS_JSON (see "RETIRED HOSTS" in src/worker.js). The more specific canary routes
+  # above still win, so the canaries answer exactly as before.
+  { pattern = "security.dugganusa.com/*", zone_name = "dugganusa.com" },
   { pattern = "www.aipmsec.com/*", zone_name = "aipmsec.com" },
 
   # PHP / NativePHP canaries (2.20.0, 2026-10-25). The worker only runs where a route

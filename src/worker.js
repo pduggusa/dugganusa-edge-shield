@@ -3329,6 +3329,103 @@ function sweepResponse(ip, request, env, rayId) {
 }
 
 // ================================================================
+// RETIRED HOSTS: redirects for a host whose origin has been switched off
+// ================================================================
+// When we retire an origin we keep its Cloudflare record proxied, so the canary routes on that
+// host keep answering, and we send every human to the page that replaced the one they wanted.
+// No host names live in this code: the map is config, RETIRED_HOSTS_JSON, shaped
+//   { "<host>": { "status": 301, "default": "https://<new home>/", "preserveQuery": true,
+//                 "redirects": { "/path": "https://...", "/prefix/*": "https://..." },
+//                 "gone": ["/api/*"] } }
+// Order, per request on a retired host:
+//   1. GET/HEAD /robots.txt answers allow-all, so crawlers can read and follow the redirects.
+//   2. A path listed in `gone` answers 410 (API clients get a status, not an HTML page).
+//   3. A path in `redirects` (exact, else the longest `/prefix/*`) answers with that redirect.
+//      These run BEFORE the shield, and only for paths a person used: canary and decoy paths
+//      are never in the map, so they still reach the normal handler below.
+//   4. Everything else goes through the normal handler. If the answer did not come from the
+//      edge (no decoy, no scanner 418, no secret probe) and is a 404 or 5xx, or the origin
+//      could not be reached at all, the request is sent to `default` instead.
+// A target must be an absolute https URL or it is ignored, so a typo cannot become an open
+// redirect or a relative loop. Bad JSON disables the feature and logs once; it never throws.
+let retiredRaw;
+let retiredMap = {};
+function retiredHosts(env) {
+  const raw = (env && env.RETIRED_HOSTS_JSON) || '';
+  if (raw === retiredRaw) return retiredMap;
+  retiredRaw = raw;
+  try {
+    const v = raw ? JSON.parse(raw) : {};
+    retiredMap = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch (_) {
+    retiredMap = {};
+    console.log(JSON.stringify({ shield: 'retired-hosts', error: 'RETIRED_HOSTS_JSON is not valid JSON; ignored' }));
+  }
+  return retiredMap;
+}
+
+const RETIRED_SAFE_TARGET = /^https:\/\/[a-z0-9.-]+(\/[^\s]*)?$/i;
+
+function retiredPath(pathname) {
+  const p = (pathname || '/').toLowerCase();
+  return p.length > 1 ? p.replace(/\/+$/, '') || '/' : p;
+}
+
+function retiredPrefixHit(key, p) {
+  if (!key.endsWith('/*')) return -1;
+  const base = key.slice(0, -2).toLowerCase();
+  return p === base || p.startsWith(base + '/') ? base.length : -1;
+}
+
+function retiredMatch(entry, pathname) {
+  const p = retiredPath(pathname);
+  const map = (entry && entry.redirects) || {};
+  for (const k of Object.keys(map)) {
+    if (!k.endsWith('/*') && retiredPath(k) === p) return map[k];
+  }
+  let best = null;
+  let bestLen = -1;
+  for (const k of Object.keys(map)) {
+    const n = retiredPrefixHit(k, p);
+    if (n > bestLen) { best = map[k]; bestLen = n; }
+  }
+  return best;
+}
+
+function retiredGone(entry, pathname) {
+  const p = retiredPath(pathname);
+  return ((entry && entry.gone) || []).some((k) => retiredPrefixHit(k, p) >= 0 || retiredPath(k) === p);
+}
+
+function retiredRedirect(entry, target, url) {
+  if (typeof target !== 'string' || !RETIRED_SAFE_TARGET.test(target)) return null;
+  const status = [301, 302, 307, 308].includes(entry.status) ? entry.status : 301;
+  const loc = new URL(target);
+  if (entry.preserveQuery !== false && url.search && !loc.search) loc.search = url.search;
+  return new Response(null, {
+    status,
+    headers: { location: loc.toString(), 'cache-control': 'public, max-age=3600', 'x-dugganusa-retired-host': '1' },
+  });
+}
+
+function retiredEarly(entry, request, url) {
+  const method = request.method;
+  if (method !== 'GET' && method !== 'HEAD') return null;
+  if (retiredPath(url.pathname) === '/robots.txt') {
+    return new Response(method === 'HEAD' ? null : 'User-agent: *\nAllow: /\n', {
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600', 'x-dugganusa-retired-host': '1' },
+    });
+  }
+  if (retiredGone(entry, url.pathname)) {
+    return new Response(method === 'HEAD' ? null : 'Gone\n', {
+      status: 410,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'x-dugganusa-retired-host': '1' },
+    });
+  }
+  return retiredRedirect(entry, retiredMatch(entry, url.pathname), url);
+}
+
+// ================================================================
 // MAIN HANDLER
 // ================================================================
 
@@ -3862,14 +3959,30 @@ export default {
     ctx.waitUntil(fillFeedStore(env).then((r) => console.log(JSON.stringify({ shield: 'feed-store', cron: event && event.cron, ...r }))));
   },
   async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const retired = retiredHosts(env)[url.hostname.toLowerCase()];
+    if (retired) {
+      const early = retiredEarly(retired, request, url);
+      if (early) return early;
+    }
     const obs = { pending: null, key: '', edgeDecoy: false, trap: null, secretProbe: false, scanner418: false };
-    const res = await handleFetch(request, env, ctx, obs);
+    let res;
+    try {
+      res = await handleFetch(request, env, ctx, obs);
+    } catch (err) {
+      if (!retired) throw err;
+      res = new Response(null, { status: 530 }); // the retired origin could not be reached at all
+    }
     if (obs.pending && (res.status >= 400 || obs.edgeDecoy) && harvestedFirstInWindow(obs.key)) {
       ctx.waitUntil(postHarvestedObservation(env, obs.pending));
     }
     if (obs.trap && trapStatusCounts(res.status, obs.scanner418) && !obs.edgeDecoy && !obs.secretProbe &&
         harvestedTrapFirst(obs.trap.ip, obs.trap.path)) {
       ctx.waitUntil(indexHarvestedTrapHit(env, request, request.cf || {}, obs.trap, res.status));
+    }
+    if (retired && (res.status === 404 || res.status >= 500) && !obs.edgeDecoy && !obs.secretProbe && !obs.scanner418) {
+      const moved = retiredRedirect(retired, retired.default, url);
+      if (moved) return moved;
     }
     return res;
   },

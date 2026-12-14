@@ -54,6 +54,10 @@ function isJunk(p) {
     /^\/(cve-\d|\*)/i.test(p) || /[\s"'`{}<>\\]/.test(p) || /\$\{|%\{|\.\.\//.test(p) ||
     (/\.(log|json\.bak|sh|py|so|dll|exe|elf|conf|txt|md)$/i.test(p) && !/\.(php|aspx?|jsp|cgi|do|action)/i.test(p)) ||
     FS_ROOTS.test(p) || /[*]/.test(p) ||
+    // Lab noise from PoCs (2026-12-14 canary review): lab-IP prefixes, Android device paths, PoC placeholder names, generated tokens.
+    /^\/+\d{1,3}(\.\d{1,3}){3}([.:/]|$)/.test(p) || /^\/data\/(local|misc|user|app|system|data)(\/|$)/i.test(p) ||
+    /(^|\/)(pwned|fake|poc|pocshare|hello-world)(\/|$)|(^|\/)poc[_-]|-lab(\/|$)/i.test(p) ||
+    p.split('/').some((s) => /^[a-z0-9]{24,}$/i.test(s) && /\d/.test(s) && /[a-z]/i.test(s)) ||
     // static assets and source files: not exploit endpoints, and real sites serve them
     /\.(m?js|ts|css|map|png|jpe?g|gif|svg|ico|woff2?|ttf|eot|html?|java|cpp|cc|c|h|go|rs|img|ipa|apk|ya?ml|lock)$/i.test(p);
 }

@@ -118,7 +118,8 @@ test('canary is resolved BEFORE the scanner-418 layer', () => {
 });
 
 test('scanner-418 stands aside on a canary path', () => {
-  if (!/if \(cfg\.scanner418 && !verifiedCrawler && !canary && detectScanner/.test(src)) {
+  // 2.46.0: LAYER 1 computes scannerWhy (scanner, private UA tell, forged Googlebot) behind the same guard.
+  if (!/const scannerWhy = \(cfg\.scanner418 && !verifiedCrawler && !canary\)\s*\?\s*\(detectScanner/.test(src)) {
     throw new Error('LAYER 1 no longer carries the !canary guard');
   }
 });

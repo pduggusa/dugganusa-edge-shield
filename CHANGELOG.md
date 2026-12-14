@@ -2,6 +2,21 @@
 
 All notable changes to DugganUSA Edge Shield are documented here.
 
+## 2.46.0 — 2026-12-14
+
+- **Private UA tells (operator-only).** `PRIVATE_UA_TELLS` (optional secret, a JSON list of
+  `{type, all, none}` substring rules on the lowercased user-agent) answers a forged-browser mark with the
+  scanner 418. A crew that forges a browser string usually forges it wrong the same way on every address it
+  rents, so the mark follows it where a range block cannot. The marks live only in the secret, never in
+  this repo. Same gates as the scanner 418 (`SCANNER_418`, observe mode, verified crawlers exempt, stands
+  aside on a canary path); SASE proxies are never matched. Absent or malformed secret = no tells.
+- **Forged Googlebot.** A request that claims Googlebot and whose address DEFINITIVELY failed
+  forward-confirmed reverse DNS gets the scanner 418. A resolver error is never cached, so a real Googlebot
+  during a DNS blip is ordinary traffic, never forged. Google only, because its crawlers always publish
+  forward-confirmable rDNS.
+- Each such 418 logs `{"shield":"scanner-tell","why":"ua-tell:<type>"|"forged-googlebot"}` so a false
+  positive can be found. Tests: `test-ua-tells.mjs`.
+
 ## 2.45.0 — 2026-12-12
 
 - **Retired hosts.** A host can be retired behind the Worker: `RETIRED_HOSTS_JSON` (optional secret) maps

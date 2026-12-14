@@ -779,6 +779,66 @@ function detectScanner(ua, asnOrg) {
          SCANNER_ORGS.some(p => orgLower.includes(p));
 }
 
+// ================================================================
+// PRIVATE UA TELLS (2.46.0) — the marks are NOT in this repo
+// ================================================================
+// WHY: a crew that forges a browser user-agent usually forges it WRONG, the same way, on every
+// address it rents (a Firefox string missing a token real Firefox always sends, a Safari string
+// missing a token real Safari always sends). Addresses rotate; the toolmaker's mistake does not.
+// Matching the mark follows the crew to its next landlord, where a range block cannot.
+// The marks come from the Worker secret PRIVATE_UA_TELLS (a JSON array), never from this public
+// repo, so nobody can read the list and fix their costume. Entry shape:
+//   { "type": "name_for_logs", "all": ["substring", ...], "none": ["substring", ...] }
+// Matching is on the lowercased user-agent: every `all` substring present AND no `none` substring
+// present. An entry with no `all` is dropped (a `none`-only entry would match nearly everyone).
+// A missing or malformed secret means no tells, never an error. Customers leave it unset.
+// SASE proxies are never matched (same rule as detectScanner), verified crawlers never reach here.
+const UA_TELLS_MAX = 50;
+let uaTellCache = { raw: undefined, list: [] };
+function uaTellList(env) {
+  const raw = env && typeof env.PRIVATE_UA_TELLS === 'string' ? env.PRIVATE_UA_TELLS : '';
+  if (raw === uaTellCache.raw) return uaTellCache.list;
+  let list = [];
+  try {
+    const j = raw ? JSON.parse(raw) : [];
+    const strs = (a) => (Array.isArray(a) ? a : [])
+      .filter(x => typeof x === 'string' && x.length >= 3 && x.length <= 200)
+      .map(x => x.toLowerCase()).slice(0, 8);
+    list = (Array.isArray(j) ? j : [])
+      .filter(e => e && typeof e.type === 'string' && e.type)
+      .map(e => ({ type: e.type.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48), all: strs(e.all), none: strs(e.none) }))
+      .filter(e => e.type && e.all.length)
+      .slice(0, UA_TELLS_MAX);
+  } catch { list = []; }
+  uaTellCache = { raw, list };
+  return list;
+}
+function uaTell(env, ua, asnOrg) {
+  const list = uaTellList(env);
+  if (!list.length || !ua) return null;
+  const orgLower = String(asnOrg || '').toLowerCase();
+  if (SASE_PROXY_ORGS.some(p => orgLower.includes(p))) return null;
+  const u = ua.toLowerCase();
+  const hit = list.find(e => e.all.every(s => u.includes(s)) && !e.none.some(s => u.includes(s)));
+  return hit ? hit.type : null;
+}
+
+// FORGED GOOGLEBOT (2.46.0). A request that SAYS it is Googlebot and whose address definitively
+// FAILED forward-confirmed reverse DNS (no PTR, a PTR outside Google's domains, or a forward lookup
+// that does not come back to the same address) is lying about who it is, and the lie is the tell:
+// scanners wear Googlebot hoping for the crawler exemption. Only a cached definitive failure counts.
+// A resolver error is never cached (see isVerifiedCrawler), so a real Googlebot during a DNS blip is
+// treated as ordinary traffic, never as forged. Google only: its crawlers always publish forward-
+// confirmable rDNS, which is not true of every operator in CRAWLER_UA_TO_DOMAINS.
+function forgedGooglebot(request) {
+  const ua = (request.headers.get('user-agent') || '').toLowerCase();
+  if (!ua.includes('googlebot')) return false;
+  const ip = request.headers.get('cf-connecting-ip') || '';
+  if (!ip) return false;
+  const v = crawlerVerdicts.get(`${ip}|googlebot`);
+  return !!(v && v.ok === false && (Date.now() - v.at) < CRAWLER_CACHE_TTL_MS);
+}
+
 function scannerResponse(request, cf) {
   return new Response(JSON.stringify({
     message: "We see you. We indexed you.",
@@ -3687,7 +3747,15 @@ async function handleFetch(request, env, ctx, obs) {
     // ============================================================
     // LAYER 1: Scanner detection — return 418 I'm a Teapot
     // ============================================================
-    if (cfg.scanner418 && !verifiedCrawler && !canary && detectScanner(ua, asnOrg)) {
+    // 2.46.0: the same teapot for a private UA tell (a forged-browser mark) and a forged Googlebot.
+    // Logged with the reason so a false positive can be found and the tell removed from the secret.
+    const scannerWhy = (cfg.scanner418 && !verifiedCrawler && !canary)
+      ? (detectScanner(ua, asnOrg) ? 'scanner'
+        : (uaTell(env, ua, asnOrg) ? 'ua-tell:' + uaTell(env, ua, asnOrg)
+          : (forgedGooglebot(request) ? 'forged-googlebot' : null)))
+      : null;
+    if (scannerWhy) {
+      if (scannerWhy !== 'scanner') console.log(JSON.stringify({ shield: 'scanner-tell', why: scannerWhy, asn: cf.asn || null, ray: rayId }));
       if (!cfg.observe) { obs.scanner418 = true; return scannerResponse(request, cf); }
       observed.push('scanner');
       logObserved('scanner-418', ip, hostname, reqUrl.pathname, rayId);

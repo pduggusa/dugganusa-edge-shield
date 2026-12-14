@@ -79,5 +79,48 @@ const layer1 = slice('const scannerWhy =', 'if (scannerWhy) {');
 check('layer 1 gated on scanner418, verified crawler and canary', /cfg\.scanner418 && !verifiedCrawler && !canary/.test(layer1), true);
 check('layer 1 consults uaTell and forgedGooglebot', /uaTell\(env, ua, asnOrg\)/.test(layer1) && /forgedGooglebot\(request\)/.test(layer1), true);
 
+// End to end with a STUBBED resolver (security review 2026-12-14): a resolver failure must never be
+// cached as a definitive verification failure, or a real Googlebot during a DNS blip would get a 418.
+const crawlerCode = slice('const CRAWLER_UA_TO_DOMAINS', '// ================================================================\n// IN-MEMORY IOC CACHE');
+const cv = await import('data:text/javascript,' + encodeURIComponent(crawlerCode + sase.replace('const SASE_PROXY_ORGS', 'const _SASE') +
+  slice('const UA_TELLS_MAX', 'function scannerResponse').replace(/^/, '') +
+  '\nexport { isVerifiedCrawler, forgedGooglebot, crawlerVerdicts };'));
+const realFetch = globalThis.fetch;
+const dns = (answers) => async (url) => {
+  const u = new URL(url); const key = `${u.searchParams.get('type')} ${u.searchParams.get('name')}`;
+  const a = answers[key];
+  if (a === 'http500') return { ok: false, status: 500, json: async () => ({}) };
+  if (a === 'servfail') return { ok: true, status: 200, json: async () => ({ Status: 2 }) };
+  if (a === undefined) return { ok: true, status: 200, json: async () => ({ Status: 3 }) }; // NXDOMAIN
+  return { ok: true, status: 200, json: async () => ({ Status: 0, Answer: a.map(d => ({ data: d })) }) };
+};
+const req2 = (ua, ip) => ({ headers: { get: (h) => (h === 'user-agent' ? ua : h === 'cf-connecting-ip' ? ip : null) } });
+const NOCF = {};
+try {
+  // 1. resolver HTTP 500 on the PTR: not verified, NOT cached, so not forged.
+  globalThis.fetch = dns({ 'PTR 1.0.0.192.in-addr.arpa': 'http500' });
+  check('resolver 500: not verified', await cv.isVerifiedCrawler(req2(GB, '192.0.0.1'), NOCF), false);
+  check('resolver 500: not forged (nothing cached)', cv.forgedGooglebot(req2(GB, '192.0.0.1')), false);
+  // 2. SERVFAIL: same.
+  globalThis.fetch = dns({ 'PTR 2.0.0.192.in-addr.arpa': 'servfail' });
+  check('SERVFAIL: not verified', await cv.isVerifiedCrawler(req2(GB, '192.0.0.2'), NOCF), false);
+  check('SERVFAIL: not forged', cv.forgedGooglebot(req2(GB, '192.0.0.2')), false);
+  // 3. forward lookup fails after a good PTR: not forged.
+  globalThis.fetch = dns({ 'PTR 3.0.0.192.in-addr.arpa': ['crawl-192-0-0-3.googlebot.com'], 'A crawl-192-0-0-3.googlebot.com': 'http500' });
+  check('forward lookup 500: not forged', (await cv.isVerifiedCrawler(req2(GB, '192.0.0.3'), NOCF), cv.forgedGooglebot(req2(GB, '192.0.0.3'))), false);
+  // 4. definitive: NXDOMAIN on the PTR (no PTR at all) -> forged.
+  globalThis.fetch = dns({});
+  check('no PTR (NXDOMAIN): forged', (await cv.isVerifiedCrawler(req2(GB, '192.0.0.4'), NOCF), cv.forgedGooglebot(req2(GB, '192.0.0.4'))), true);
+  // 5. definitive: PTR outside Google -> forged.
+  globalThis.fetch = dns({ 'PTR 5.0.0.192.in-addr.arpa': ['host.example-vps.net'] });
+  check('PTR outside Google: forged', (await cv.isVerifiedCrawler(req2(GB, '192.0.0.5'), NOCF), cv.forgedGooglebot(req2(GB, '192.0.0.5'))), true);
+  // 6. IPv6 real Googlebot whose AAAA is spelled differently from the client address: verified, not forged.
+  const v6 = '2001:4860:4801:10::5';
+  const ptr6 = '5.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.1.0.8.4.0.6.8.4.1.0.0.2.ip6.arpa';
+  globalThis.fetch = dns({ [`PTR ${ptr6}`]: ['crawl-v6.googlebot.com'], 'AAAA crawl-v6.googlebot.com': ['2001:4860:4801:0010:0000:0000:0000:0005'] });
+  check('IPv6 spelled differently: verified', await cv.isVerifiedCrawler(req2(GB, v6), NOCF), true);
+  check('IPv6 spelled differently: not forged', cv.forgedGooglebot(req2(GB, v6)), false);
+} finally { globalThis.fetch = realFetch; }
+
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

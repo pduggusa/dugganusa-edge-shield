@@ -14,6 +14,9 @@ All notable changes to DugganUSA Edge Shield are documented here.
   forward-confirmed reverse DNS gets the scanner 418. A resolver error is never cached, so a real Googlebot
   during a DNS blip is ordinary traffic, never forged. Google only, because its crawlers always publish
   forward-confirmable rDNS.
+- **Crawler DNS check hardened.** A resolver failure (HTTP error or any DNS status but NOERROR/NXDOMAIN)
+  now throws instead of reading as "no answer", so it is never cached as a failed verification; IPv6
+  forward-confirmation compares addresses by value, not spelling. Found by security review before deploy.
 - Each such 418 logs `{"shield":"scanner-tell","why":"ua-tell:<type>"|"forged-googlebot"}` so a false
   positive can be found. Tests: `test-ua-tells.mjs`.
 

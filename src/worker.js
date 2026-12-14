@@ -396,8 +396,13 @@ function cacheVerdict(key, ok) {
 async function dohQuery(name, type) {
   const url = `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=${type}`;
   const res = await fetch(url, { headers: { accept: 'application/dns-json' } });
-  if (!res.ok) return [];
+  // 2.46.0: a resolver failure THROWS, so isVerifiedCrawler's uncached catch handles it. Returning []
+  // here made a resolver 5xx or a SERVFAIL read as "no PTR", which was cached as a definitive failure;
+  // harmless while a failure only meant ordinary traffic, wrong once a forged Googlebot earns a 418.
+  // Only NOERROR (0) and NXDOMAIN (3) are answers; every other status is the resolver's problem.
+  if (!res.ok) throw new Error(`DoH HTTP ${res.status}`);
   const body = await res.json();
+  if (body.Status !== 0 && body.Status !== 3) throw new Error(`DoH status ${body.Status}`);
   return (body.Answer || []).map(a => String(a.data || '').replace(/\.$/, ''));
 }
 
@@ -511,7 +516,9 @@ async function isVerifiedCrawler(request, cf) {
     // Forward-confirm: the operator's hostname must resolve back to this same IP.
     // A PTR record alone is controlled by whoever owns the reverse zone.
     const fwd = await dohQuery(host, ip.includes(':') ? 'AAAA' : 'A');
-    const ok = fwd.some(a => a.toLowerCase() === ip.toLowerCase());
+    // IPv6 compared by value, not spelling (2.46.0): "2001:db8::1" and "2001:0db8:0:0:0:0:0:1" are one address.
+    const same = (a) => (ip.includes(':') ? (expandIPv6(a) !== null && expandIPv6(a) === expandIPv6(ip)) : a === ip);
+    const ok = fwd.some(same);
     return cacheVerdict(key, ok);
   } catch (e) {
     // Resolver trouble → NOT verified. Deliberately not cached: a transient DNS

@@ -3895,6 +3895,10 @@ async function handleFetch(request, env, ctx, obs) {
           path, asn: cf.asn, colo: cf.colo, ...tell }));
       } else if (canary.private) {
         handlePrivateCanary(env, request, cf, ctx, ip, canary, tell, verifiedCrawler);
+      } else if (trapLooksInduced(request, cf)) {
+        // EARNED, NOT INDUCED: a page, an email or a link previewer can make an innocent address ask for a trapped
+        // path. That proves nothing about the address, so it is logged for counting and never becomes a record.
+        console.log(JSON.stringify({ shield: 'canary-induced', type: canary.type, path, asn: cf.asn, colo: cf.colo }));
       } else {
         // Index the attacker's fingerprint into the STIX feed (non-blocking)
         const fastBlock = canaryFastBlockEligible(env, request, cf, ip, canary, verifiedCrawler);

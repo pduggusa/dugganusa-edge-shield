@@ -141,6 +141,27 @@ routes = [
   { pattern = "adfs.dugganusa.com/*", zone_name = "dugganusa.com" },
   { pattern = "rdweb.dugganusa.com/*", zone_name = "dugganusa.com" },
   { pattern = "aipmsec.com/*", zone_name = "aipmsec.com" },
+  # docs.dugganusa.com (2.47.0, 2026-12-15): static docs on GitHub Pages, with no route here until now. In seven
+  # days two sweeps asked it for 800+ files and every canary-shaped request got a bare 404 that nobody recorded.
+  # Canary paths only, NO catch-all: a reader's page never runs through this Worker.
+  { pattern = "docs.dugganusa.com/.env*", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/.git/*", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/.aws/*", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/.claude*", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/.cursor*", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/.mcp.json", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/.vscode/mcp.json", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/wp-admin/*", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/wp-login.php", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/xmlrpc.php", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/backup.sql*", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/dump.sql", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/docker-compose.yml", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/.gitlab-ci.yml", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/.circleci/*", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/buildspec.yml", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/azure-pipelines.yml", zone_name = "dugganusa.com" },
+  { pattern = "docs.dugganusa.com/terraform.tfstate*", zone_name = "dugganusa.com" },
   # DRONE RETIRED 2026-12-12 (preserve code, kill compute). Until then it was a SENSOR and
   # deliberately had no catch-all (one was added and rolled back 2026-10-05). With the origin
   # gone, the catch-all below sends people to the pages that replaced the drone's, via

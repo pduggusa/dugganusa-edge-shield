@@ -2,6 +2,14 @@
 
 All notable changes to DugganUSA Edge Shield are documented here.
 
+## 2.47.0 — 2026-12-15
+
+- **Deploy-file canaries.** Seven build and infrastructure files that sweeps ask for next to `.env`
+  (`/docker-compose.yml`, `/.gitlab-ci.yml`, `/.circleci/config.yml`, `/buildspec.yml`,
+  `/azure-pipelines.yml`, `/terraform.tfstate` and its backup) now answer an inert decoy. On for our own zones
+  only; `APPLIANCE_CANARIES` opts a customer zone in, as for the appliance canaries. No decoy holds a credential.
+- **Our docs host gets canary routes** (our `wrangler.toml` only): canary paths, no catch-all.
+
 ## 2.46.0 — 2026-12-14
 
 - **Private UA tells (operator-only).** `PRIVATE_UA_TELLS` (optional secret, a JSON list of

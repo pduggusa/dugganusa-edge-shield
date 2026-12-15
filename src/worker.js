@@ -1972,6 +1972,16 @@ function silentTrainProduct(lower) {
   return 'arista-velocloud-orchestrator';
 }
 
+// DEPLOY-FILE CANARIES (2.47.0, 2026-12-15): build and infrastructure files a sweep asks for next to .env.
+// Chosen from our own 404s over seven days, observed paths only. They name cloud accounts, registries and
+// database passwords, so they are asked for by people looking for a way in, never by a reader. Own zones by
+// default like the appliance canaries. Answered with the INERT agent_config decoy: no credential of any shape.
+// Credential files themselves (/credentials.json, /.npmrc ...) stay a plain 404, see SECRET-FILE PROBES.
+const DEPLOY_FILE_CANARY_EXACT = new Set([
+  '/docker-compose.yml', '/.gitlab-ci.yml', '/.circleci/config.yml', '/buildspec.yml', '/azure-pipelines.yml',
+  '/terraform.tfstate', '/terraform.tfstate.backup',
+]);
+
 function getApplianceCanary(path) {
   // ENCODED-PATH MARKER: a hit whose RAW path differs from its decoded form is the
   // WAF-bypass variant, which is worth knowing separately from a plain probe.
@@ -1992,6 +2002,9 @@ function getApplianceCanary(path) {
       const exploit = CHECKPOINT_EXPLOIT_PREFIXES.some(pre => withSlash.startsWith(pre));
       return { type: 'checkpoint_scan', fake: 'checkpoint', product: checkpointProduct(lower),
         ...(exploit ? { exploit_path: true } : {}), ...(encoded ? { encoded_path: true } : {}) };
+    }
+    if (DEPLOY_FILE_CANARY_EXACT.has(lower)) {
+      return { type: 'deploy_file_probe', fake: 'agent_config', product: 'deploy-config', ...(encoded ? { encoded_path: true } : {}) };
     }
     const appConsole = getAppConsoleCanary(lower, withSlash);
     if (appConsole) return { ...appConsole, ...(encoded ? { encoded_path: true } : {}) };

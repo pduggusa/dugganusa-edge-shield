@@ -7,6 +7,7 @@ export function wantsPath() { return false; }              // (path, env) -> boo
 export async function route() { return null; }             // ({ env, ip, ctx, path, h }) -> canary-like object or null
 export function respond() { return null; }                 // ({ request, env, ip }) -> Response or null
 export function observe() {}                               // ({ ip, host, path, ua, canary, env, ctx, h })
-export function tellExtra() { return null; }               // ({ ip, env, h }) -> extra honeypot_meta fields or null
+export function tellExtra() { return null; }               // ({ ip, env, h, request, canary, path }) -> extra honeypot_meta fields or null
 export function onCanaryIndexed() {}                       // ({ env, request, cf, ip, canary, verifiedCrawler, verdict, h })
 export function decorateDecoy() {}                         // ({ decoy, env, request, cf, ip, canary, verifiedCrawler, h })
+export async function decoyResponse() { return null; }     // ({ request, env, ip, cf, canary, verifiedCrawler, h }) -> Response or null (private fake 'ext')

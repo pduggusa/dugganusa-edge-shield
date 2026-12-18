@@ -21,6 +21,7 @@ check('wantsPath is false for any path', ['/', '/anything/', '/.git/config'].map
 check('route answers null', await ext.route({}), null);
 check('respond answers null', ext.respond({}), null);
 check('tellExtra adds nothing', ext.tellExtra({}), null);
+check('decoyResponse answers null', await ext.decoyResponse({}), null);
 check('observe, onCanaryIndexed, decorateDecoy return nothing', [ext.observe({}), ext.onCanaryIndexed({}), ext.decorateDecoy({})], [undefined, undefined, undefined]);
 check('the no-op imports nothing', /^\s*import\s/m.test(readFileSync(new URL('./src/ext.js', import.meta.url), 'utf8')), false);
 
@@ -35,6 +36,9 @@ check('a claimed path with no answer is a plain 404, not a decoy', /return r \|\
 check('observe is guarded and skips crawlers and verified bots', /if \(ip && !verifiedCrawler && !cfVerifiedBot\(cf\)\) \{\s*try \{ ext\.observe/.test(hf), true);
 check('onCanaryIndexed runs after the verdict and cannot stop the fast block', /try \{ ext\.onCanaryIndexed\([^)]*verdict[^)]*\); \} catch \{[^}]*\}\s*return fastBlock \? recordCanaryBlock/.test(hf), true);
 check('decorateDecoy never touches a private canary', /if \(!canary\.private\) \{ try \{ ext\.decorateDecoy/.test(hf), true);
+check('an extension-answered decoy with no answer is a plain 404', /if \(!decoy\) decoy = new Response\('Not found', \{ status: 404 \}\);/.test(hf), true);
+check('only a private entry with fake ext asks the extension for a decoy', /if \(canary\.private && canary\.fake === 'ext'\) \{/.test(hf), true);
+check('decoyResponse failure falls back, never throws', /\} catch \{ decoy = null; \}/.test(hf), true);
 check('helpers object exists', /const EXT_HELPERS = \{/.test(src), true);
 
 console.log(`\n${pass} passed, ${fail} failed`);

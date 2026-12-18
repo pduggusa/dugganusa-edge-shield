@@ -1446,7 +1446,8 @@ function applianceCanariesEnabled(env, hostname) {
 // Anything less is a LOOK: logged for counting and, when the entry names a CVE, filed in the
 // unpromoted trap store (confidence 25, never published) exactly like a harvested-path trap.
 // An induced request (trapLooksInduced) never earns anything and never counts toward "walked".
-const PRIVATE_FAKES = new Set(['owa', 'adfs', 'ms_401', 'sharepoint', 'none']);
+// 'ext' (2.48.0): the operator extension answers this decoy (ext.decoyResponse). Without an extension it is a plain 404.
+const PRIVATE_FAKES = new Set(['owa', 'adfs', 'ms_401', 'sharepoint', 'none', 'ext']);
 const PRIVATE_MAX = 300;
 let privateCanaryCache = { raw: undefined, list: [] };
 // PRIVATE_CANARIES_EXTRA (2.44.0): an optional second secret in the same shape, appended after the first,
@@ -3196,7 +3197,7 @@ function canaryBlockedResponse(ip, request, env, rayId) {
 // bundler inlines it. If it cannot be loaded (some test harnesses evaluate this file on its own), the
 // inline no-op below stands in, so behaviour is identical to having no extension at all.
 const EXT_NOOP = Object.freeze({ wantsPath: () => false, route: async () => null, respond: () => null,
-  observe() {}, tellExtra: () => null, onCanaryIndexed() {}, decorateDecoy() {} });
+  observe() {}, tellExtra: () => null, onCanaryIndexed() {}, decorateDecoy() {}, decoyResponse: async () => null });
 let extLoaded = null;
 async function loadExt() {
   if (!extLoaded) { try { extLoaded = await import('./ext.js'); } catch { extLoaded = EXT_NOOP; } }
@@ -3871,7 +3872,7 @@ async function handleFetch(request, env, ctx, obs) {
         ...(urlTells(path, new URL(request.url).search).length
           ? { url_tells: urlTells(path, new URL(request.url).search) } : {}),
         ...(await bodyTell(request, String(env.CANARY_BODY_SAMPLE ?? '').toLowerCase() === 'true') || {}),
-        ...((() => { try { return ext.tellExtra({ ip, env, h: EXT_HELPERS }); } catch { return null; } })() || {}),
+        ...((() => { try { return ext.tellExtra({ ip, env, h: EXT_HELPERS, request, canary, path }); } catch { return null; } })() || {}),
       };
       // The PHP2Shell boundary canary matches a HEADER ALONE — and the four boundary strings
       // are now public (our own 2026-10-28 post named one, Zscaler's writeup names all four,
@@ -3910,7 +3911,12 @@ async function handleFetch(request, env, ctx, obs) {
           .catch(() => false));
       }
       // Return convincing fake response — waste their time
-      const decoy = honeypotResponse(request, cf, canary);
+      // A private entry with fake 'ext' is answered by the extension; no answer (or no extension) is a plain 404.
+      let decoy = null;
+      if (canary.private && canary.fake === 'ext') {
+        try { decoy = typeof ext.decoyResponse === 'function' ? await ext.decoyResponse({ request, env, ip, cf, canary, verifiedCrawler, h: EXT_HELPERS }) : null; } catch { decoy = null; }
+        if (!decoy) decoy = new Response('Not found', { status: 404 });
+      } else decoy = honeypotResponse(request, cf, canary);
       if (!canary.private) { try { ext.decorateDecoy({ decoy, env, request, cf, ip, canary, verifiedCrawler, h: EXT_HELPERS }); } catch { /* decoy stands as is */ } }
       return decoy;
     }

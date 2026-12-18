@@ -4371,7 +4371,8 @@ const TRUST_FOOTER_HTML =
   '<a ' + TRUST_A + ' href="https://analytics.dugganusa.com/pricing">Pricing</a> &middot; ' +
   '<a ' + TRUST_A + ' href="https://www.linkedin.com/company/dugganusa-llc" rel="noopener">LinkedIn</a> &middot; ' +
   '<a ' + TRUST_A + ' href="https://bsky.app/profile/hakksaww.bsky.social" rel="noopener">Bluesky</a> &middot; ' +
-  '<a ' + TRUST_A + ' href="https://github.com/pduggusa" rel="noopener">GitHub</a></div>' +
+  '<a ' + TRUST_A + ' href="https://github.com/pduggusa" rel="noopener">GitHub</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="https://www.youtube.com/@djbutterbot" rel="noopener">YouTube</a></div>' +
   '<div>&copy; 2026 DugganUSA LLC, a Minnesota limited liability company &middot; Minnetrista, Minnesota, USA ' +
   '&middot; D-U-N-S 14-363-3562</div>' +
   '<div style="margin-top:6px;color:#5b6478">Her name is Renee Nicole Good.</div>' +

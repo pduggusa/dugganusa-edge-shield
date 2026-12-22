@@ -236,6 +236,7 @@ warning in Workers Logs. Full comments live in `wrangler.example.toml`.
 | `CANARY_BODY_SAMPLE` | unset (off) | `true` / `false`. Stores up to 512 bytes of a canary hit's raw request body, credential-shaped values replaced with `[redacted]`. **Off by default and should stay off unless you are actively hunting a payload** — 2.22.0 already records marker names, body length, content type and field NAMES without it, which answers "scanner or exploit" on its own |
 | `APPLIANCE_CANARIES` | unset | unset = DugganUSA zones only; `true` / `false` |
 | `WEBSHELL_HUNT_CANARIES` | unset | unset = DugganUSA zones only; `true` / `false`. Answers an inert lure page (title `403WebShell` and a `User :` line only: no form, input, script or link) to a `cache.php` reached through a directory chain with a repeated segment (a webshell hunt) and records the visit. Never traps a bare `/cache.php` |
+| `NO_UA_PHP_418` | unset | unset = DugganUSA zones only; `true` / `false`. A request with no User-Agent asking for a `.php` path gets the scanner 418 (2.47.1). Off by default on customer zones because PHP sites can have webhooks and cron callers that send no User-Agent |
 | `HARVESTED_OBSERVE` | unset | unset = DugganUSA zones only; `true` / `false`. Pass-through observation of public-PoC exploit paths; reports CVE, path, ASN, country and method to DugganUSA (never your hostname, the visitor's UA or network), never blocks |
 | `FEED_HIT_REPORTING` | `true` | `true` / `false` |
 | `CANARY_FAST_BLOCK` | `true` | `true` / `false`. A confirmed canary hit blocks its source for 24h (isolate + data center; all data centers with a `CANARY_BLOCKS` KV binding). Never verified crawlers/bots or `PROTECTED_IPS` (2.39.0) |
@@ -277,7 +278,7 @@ deception rather than blocking, so they keep their own switch.
   `node test-config-observe.mjs`, `node test-appliance-canaries.mjs`,
   `node test-crawler-verify.mjs` (the last one uses real DNS), `node test-origin-edge.mjs`, `node test-path-origins.mjs`,
   `node test-harvested-observe.mjs`, `node test-decoy-actions.mjs`, `node test-php2shell-boundary.mjs`,
-  `node test-cold-start-fast-block.mjs`, `node test-own-api-edge.mjs`, `node test-private-canaries.mjs`, `node test-ua-tells.mjs`.
+  `node test-cold-start-fast-block.mjs`, `node test-own-api-edge.mjs`, `node test-private-canaries.mjs`, `node test-ua-tells.mjs`, `node test-no-ua-php.mjs`.
 
 ## Support
 

@@ -2,6 +2,13 @@
 
 All notable changes to DugganUSA Edge Shield are documented here.
 
+## 2.47.1 — 2026-12-21
+
+- **No user agent, asking for a `.php` path: scanner 418.** Real browsers and crawlers always send a
+  user agent; tools sweeping for PHP files, including ones hunting for shells other attackers left
+  behind, often send none. On for our own zones only; `NO_UA_PHP_418` opts a customer zone in (customer
+  PHP sites can have webhooks and cron callers with no user agent). Logged as `scanner-tell` / `no-ua-php`.
+
 ## 2.47.0 — 2026-12-15
 
 - **Deploy-file canaries.** Seven build and infrastructure files that sweeps ask for next to `.env`

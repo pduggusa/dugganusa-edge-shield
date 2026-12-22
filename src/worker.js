@@ -846,6 +846,25 @@ function forgedGooglebot(request) {
   return !!(v && v.ok === false && (Date.now() - v.at) < CRAWLER_CACHE_TTL_MS);
 }
 
+// 2.47.1: a request with NO user agent asking for a .php path gets the scanner 418. Real browsers
+// and real crawlers always send a user agent; tools that sweep for PHP files, including ones hunting
+// for shells other attackers left behind, often send none. On by default for our own zones only,
+// because customer PHP sites can have webhooks and cron callers that send no user agent:
+// NO_UA_PHP_418="true" opts a customer in, "false" turns it off everywhere.
+function noUaPhpEnabled(env, hostname) {
+  const flag = String(env.NO_UA_PHP_418 ?? '').toLowerCase();
+  if (flag === 'false') return false;
+  if (flag === 'true') return true;
+  const host = String(hostname || '').toLowerCase();
+  return APPLIANCE_OWN_ZONES.some(z => host === z || host.endsWith('.' + z));
+}
+
+function noUaPhp(env, hostname, ua, pathname) {
+  if (String(ua || '').trim()) return false;
+  if (!/\.php$/i.test(String(pathname || ''))) return false;
+  return noUaPhpEnabled(env, hostname);
+}
+
 function scannerResponse(request, cf) {
   return new Response(JSON.stringify({
     message: "We see you. We indexed you.",
@@ -3773,7 +3792,8 @@ async function handleFetch(request, env, ctx, obs) {
     const scannerWhy = (cfg.scanner418 && !verifiedCrawler && !canary)
       ? (detectScanner(ua, asnOrg) ? 'scanner'
         : (uaTell(env, ua, asnOrg) ? 'ua-tell:' + uaTell(env, ua, asnOrg)
-          : (forgedGooglebot(request) ? 'forged-googlebot' : null)))
+          : (forgedGooglebot(request) ? 'forged-googlebot'
+            : (noUaPhp(env, hostname, ua, reqUrl.pathname) ? 'no-ua-php' : null))))
       : null;
     if (scannerWhy) {
       if (scannerWhy !== 'scanner') console.log(JSON.stringify({ shield: 'scanner-tell', why: scannerWhy, asn: cf.asn || null, ray: rayId }));

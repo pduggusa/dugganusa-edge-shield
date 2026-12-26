@@ -3216,7 +3216,8 @@ function canaryBlockedResponse(ip, request, env, rayId) {
 // bundler inlines it. If it cannot be loaded (some test harnesses evaluate this file on its own), the
 // inline no-op below stands in, so behaviour is identical to having no extension at all.
 const EXT_NOOP = Object.freeze({ wantsPath: () => false, route: async () => null, respond: () => null,
-  observe() {}, tellExtra: () => null, onCanaryIndexed() {}, decorateDecoy() {}, decoyResponse: async () => null });
+  observe() {}, tellExtra: () => null, onCanaryIndexed() {}, decorateDecoy() {}, decoyResponse: async () => null,
+  retiredFallback: async () => null });
 let extLoaded = null;
 async function loadExt() {
   if (!extLoaded) { try { extLoaded = await import('./ext.js'); } catch { extLoaded = EXT_NOOP; } }
@@ -4099,6 +4100,20 @@ export default {
       ctx.waitUntil(indexHarvestedTrapHit(env, request, request.cf || {}, obs.trap, res.status));
     }
     if (retired && (res.status === 404 || res.status >= 500) && !obs.edgeDecoy && !obs.secretProbe && !obs.scanner418) {
+      // 2.49.0: the operator extension may answer an unlisted path on a retired host first (ext.retiredFallback).
+      // Verified crawlers always get the redirect, so search engines keep following the move. Any failure, or a
+      // null answer (the public no-op), falls through to the default redirect exactly as before.
+      const cf = request.cf || {};
+      if (!cfVerifiedBot(cf)) {
+        let alt = null;
+        try {
+          const e = await loadExt();
+          if (typeof e.retiredFallback === 'function') {
+            alt = await e.retiredFallback({ request, env, ip: request.headers.get('cf-connecting-ip') || '', cf, h: EXT_HELPERS });
+          }
+        } catch { alt = null; }
+        if (alt instanceof Response) return alt;
+      }
       const moved = retiredRedirect(retired, retired.default, url);
       if (moved) return moved;
     }

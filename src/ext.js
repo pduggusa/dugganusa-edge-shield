@@ -10,4 +10,5 @@ export function observe() {}                               // ({ ip, host, path,
 export function tellExtra() { return null; }               // ({ ip, env, h, request, canary, path }) -> extra honeypot_meta fields or null
 export function onCanaryIndexed() {}                       // ({ env, request, cf, ip, canary, verifiedCrawler, verdict, h })
 export function decorateDecoy() {}                         // ({ decoy, env, request, cf, ip, canary, verifiedCrawler, h })
+export async function retiredFallback() { return null; }   // ({ request, env, ip, cf, h }) -> Response or null: an unlisted path on a retired host (2.49.0)
 export async function decoyResponse() { return null; }     // ({ request, env, ip, cf, canary, verifiedCrawler, h }) -> Response or null (private fake 'ext')

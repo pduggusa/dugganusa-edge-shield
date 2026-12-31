@@ -4394,10 +4394,9 @@ const TRUST_FOOTER_HTML =
   'font:13px/1.8 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;' +
   'text-align:center;padding:26px 16px 22px;border-top:1px solid #e3e6ee">' +
   '<div style="font-weight:600;color:#0d1020">Microsoft partner &middot; ' +
-  '<a ' + TRUST_A + ' href="https://marketplace.microsoft.com/en-us/product/dugganusa.dugganusa-threat-intel" rel="noopener">Available on Microsoft Marketplace</a> &middot; ' +
-  '<a ' + TRUST_A + ' href="/dusa-for-defender">DUSA for Defender</a> &middot; ' +
-  '<a ' + TRUST_A + ' href="/dusa-for-sentinel">Sentinel</a> &middot; ' +
-  '<a ' + TRUST_A + ' href="/dusa-for-purview">Purview</a></div>' +
+  '<a ' + TRUST_A + ' href="/blog">AI security news</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="https://analytics.dugganusa.com/pricing">Threat feed</a> &middot; ' +
+  '<a ' + TRUST_A + ' href="/dusa-for">DUSA for your tools</a></div>' +
   '<div><a ' + TRUST_A + ' href="/about">About</a> &middot; ' +
   '<a ' + TRUST_A + ' href="mailto:help@dugganusa.com">Contact: help@dugganusa.com</a> &middot; ' +
   '<a ' + TRUST_A + ' href="/post/dugganusa-privacy-policy">Privacy</a> &middot; ' +

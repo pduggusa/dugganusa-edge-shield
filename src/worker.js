@@ -4412,33 +4412,12 @@ const TRUST_FOOTER_HTML =
   '<div style="margin-top:6px;color:#5b6478">Her name is Renee Nicole Good.</div>' +
   '</footer>';
 
-// Windows visitors to www see one full-page note with a "Continue anyway" button (Patrick, 2026-12-31). It is a message,
-// never a block: it is drawn in the browser over the finished page, so crawlers, cached copies and other systems are
-// untouched, and with scripts off nothing appears. The choice is remembered for 30 days in that browser only.
-const WINDOWS_NOTICE_HTML =
-  '<script id="dg-win">(function(){try{' +
-  'if(!/Windows NT/i.test(navigator.userAgent)||navigator.webdriver||window.top!==window)return;' +
-  'var K="dg-win-ok",now=Date.now();try{if(+localStorage.getItem(K)>now)return}catch(e){}' +
-  'var last=document.activeElement,over=document.documentElement.style.overflow,d=document.createElement("div");' +
-  'd.setAttribute("role","dialog");d.setAttribute("aria-modal","true");d.setAttribute("aria-labelledby","dg-win-t");' +
-  'd.style.cssText="position:fixed;inset:0;z-index:2147483000;background:#07080d;color:#f4f6fb;overflow:auto;display:flex;padding:24px;font:18px/1.6 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif";' +
-  'd.innerHTML=\'<div style="max-width:620px;margin:auto"><p style="margin:0 0 10px;color:#a4adc1;font-size:14px">A message from DugganUSA</p>' +
-  '<h1 id="dg-win-t" style="font-size:32px;line-height:1.2;margin:0 0 16px;color:#f4f6fb">You are visiting from Windows.</h1>' +
-  '<p style="margin:0 0 14px">In our opinion, the security of Microsoft Windows does not meet our standard for inbound visitors. We recommend a Mac or Linux, with the Opera browser.</p>' +
-  '<p style="margin:0 0 24px">You are still welcome here. If you are staying on Windows, install your updates today.</p>' +
-  '<button type="button" style="font-family:inherit;font-size:18px;font-weight:600;line-height:1;background:#4f46e5;color:#fff;border:0;border-radius:8px;padding:16px 26px;cursor:pointer">Continue anyway</button></div>\';' +
-  'var b=d.querySelector("button");function go(){try{localStorage.setItem(K,String(now+2592e6))}catch(e){}d.remove();document.documentElement.style.overflow=over;if(last&&last.focus)last.focus()}' +
-  'b.addEventListener("click",go);d.addEventListener("keydown",function(e){if(e.key==="Escape")go();else if(e.key==="Tab"){e.preventDefault();b.focus()}});' +
-  'document.body.appendChild(d);document.documentElement.style.overflow="hidden";b.focus()' +
-  '}catch(e){}})()</script>';
-
 class TrustFooter {
   constructor() { this.done = false; }
   element(element) {
     if (this.done) return;
     this.done = true;
     element.append(TRUST_FOOTER_HTML, { html: true });
-    element.append(WINDOWS_NOTICE_HTML, { html: true });
   }
 }
 
